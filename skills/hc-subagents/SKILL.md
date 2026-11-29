@@ -15,8 +15,10 @@ Everything below serves that.
 ```sh
 hc run --bg --name <name> \
   --label herdr.space=<space-id> --label herdr.tab=<fresh-tab-id> \
-  -- claude --permission-mode auto '<task>'
+  -- claude --permission-mode auto '<prompt>'
 ```
+
+`<prompt>` is the short prompt from step 2, not the task itself.
 
 - **Interactive, never `claude -p`.** Print mode (`-p`) shows nothing until it
   exits, so the tab stays blank and the agent can't be steered. Other agent
@@ -29,19 +31,37 @@ hc run --bg --name <name> \
   agent already shows in the parent tab. Launched from an editor, it is
   invisible without them.
 
-## 2. Write the task
+## 2. Put the task in the bead, keep the prompt short
 
-Every task says:
+The bead is the single record of the task. Write the task there **before**
+launching, and never repeat it in the prompt. The user and later agents can
+then read it with `bd show`, and it can't drift from what the child was told.
 
-- The **user is watching** and may steer you.
-- The **scope**: the bead to work on, which files are yours, what not to touch.
-- When done or stuck, end your final message with one line:
-  `REPORT: done|stuck|question — <one-line summary>`,
-  and put the details in the bead (`bd close --reason …`, or
-  `bd update --notes …` when stuck).
-- Only if the planner runs inside hc (`$HC_TERMINAL_ID` is set): then run
-  `hc send <planner-id> "<the REPORT line>"`. Write the actual id into the
-  task, so the child never has to look it up.
+**The bead** (`bd create … --description`, or `bd update <id> --description`
+if the bead already exists) holds the whole task:
+
+- the goal and the context the child needs (decisions, prior beads, facts);
+- the **scope**: which files are the child's, and what not to touch;
+- the acceptance criteria, and how to verify them;
+- what to deliver, and where (code, `bd update --notes`, `bd close --reason`).
+
+**The prompt** holds only the protocol, and points at the bead:
+
+```text
+You are a subagent. The user is watching this tab and may steer you.
+Your task is bead <id>: run `bd show <id>`, claim it with
+`bd update <id> --claim`, and do what it says.
+When done or stuck, put the details in the bead (`bd close <id> --reason …`,
+or `bd update <id> --notes …` when stuck), then end your final message with
+one line: REPORT: done|stuck|question — <one-line summary>
+```
+
+Only if the planner runs inside hc (`$HC_TERMINAL_ID` is set), add a line to
+the prompt: `then run hc send <planner-id> "<the REPORT line>"`. Write the
+actual id into it, so the child never has to look it up.
+
+If the task changes mid-run, update the bead, then point the child at it with
+`hc send <name> 'bead <id> was updated; re-read it'`.
 
 ## 3. Wait and collect
 
