@@ -68,8 +68,25 @@ If the task changes mid-run, update the bead, then point the child at it with
 An interactive agent doesn't exit when done. `hc wait` returns when its turn
 ends — either finished or waiting on the user.
 
-- **In an editor session:** run `hc wait <name> --timeout 3600` as a
-  background job, and keep working or talking with the user meanwhile.
+- **In an editor session (e.g. ECA):** wait in the **foreground**, as a
+  blocking shell call with a long tool timeout. Don't use a background job:
+  the editor only reports its completion when the user next sends a message,
+  so you wake up late or not at all. While you wait, the user can still steer
+  the child in its tab, or interrupt you to talk.
+
+  `hc wait` returns at once if the child's *previous* turn is still marked
+  done, for example right after you `hc send` it a new instruction. So loop
+  until the turn number has advanced past the one you sent from:
+
+  ```sh
+  t0=<turn before launch/send, 0 for a fresh launch>
+  while :; do
+    hc wait <name> --timeout 300 >/dev/null
+    read st turn < <(hc get <name> | python3 -c 'import json,sys
+  d=json.load(sys.stdin); print((d.get("status") or {}).get("state"), d["turn"])')
+    [ "$st" != working ] && [ "$turn" -gt "$t0" ] && break
+  done
+  ```
 - **In herdr-core:** `hc wait --children any`. A wake-up with
   `reason: message` is a child's report arriving; `reason: timeout` is just a
   check-in, so wait again.
