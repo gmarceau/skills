@@ -214,9 +214,12 @@ def wait_one(b):
             return classify(r, t, None)
         address = t.get("address")
         seen = st.get("count", 0) if st.get("address") == address else 0
-        unseen = unseen_reports(reports(b), seen)
+        reps = reports(b)
+        unseen = unseen_reports(reps, seen)
         kind = classify(r, t, unseen[-1] if unseen else None)
         if kind:
+            if kind[1]:  # returning a report: everything on screen is now seen
+                save_state(b, address, len(reps), agent)
             return kind
         if "blocked" in (status(r), status(t)):
             if not blocked:
@@ -237,16 +240,9 @@ def wait(beads):
         if kind == "error":
             print(f"{b}: hc error: {detail}")
         elif kind == "closed":
-            if detail:  # returning this report now: mark it seen, like the live path
-                st = load_state(b)
-                save_state(b, st.get("address"), st.get("count", 0) + 1)
             print(f"{b}: tab closed" + (f" | {detail}" if detail else ""))
         else:
-            t = hc("get", b)
-            st = load_state(b)
-            seen = st.get("count", 0) if st.get("address") == t.get("address") else 0
-            save_state(b, t.get("address"), seen + 1)
-            print(f"{b}: {status(t) or 'idle'} | {detail}")
+            print(f"{b}: {status(hc('get', b)) or 'idle'} | {detail}")
 
 
 def finish(beads):
