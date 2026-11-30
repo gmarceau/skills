@@ -1,0 +1,7 @@
+version: "3"
+
+tasks:
+  check:
+    desc: The gate — run the test suite under uv
+    cmds:
+      - uv run pytest
