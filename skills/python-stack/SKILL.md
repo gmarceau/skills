@@ -1,6 +1,6 @@
 ---
 name: python-stack
-description: The user's usual Python project stack and conventions (uv, pytest, mypy --strict, pydantic, pyyaml, plumbum, pydash, go-task). Use when creating, scaffolding or editing a Python project or tool
+description: The user's usual Python project stack and conventions (uv, pytest, mypy --strict, pydantic, misty-config, plumbum, pydash, go-task). Use when creating, scaffolding or editing a Python project or tool
 ---
 
 # Usual Python stack
@@ -16,14 +16,12 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
       (`dataclasses.replace` / `copy.replace`). For large collections updated
       often, `immutables.Map` (persistent HAMT, typed) beats copying.
 - **pydantic** v2 parses payloads; raise a domain error on `ValidationError`; enable the `pydantic.mypy` plugin.
-- **config layering**: `config/default.yml` (committed) + gitignored
-      `config/local.yml` overlaid per key via `ChainMap(local, default)`; CLI
-      flags win over both; the merged result is validated by a frozen pydantic
-      model (`extra="forbid"` catches typo'd keys, `~` expanded in paths) that
-      raises the domain error; `pyyaml` + `types-PyYAML` (dev).
-- **CLI errors**: domain errors (`ConfigError`, `SyncError`) subclass a
-      `CLIError` base; the top-level entry point catches `CLIError`, prints to
-      stderr, exits 2 — subcommands raise instead of print-and-return.
+- **config layering**: [misty-config](https://github.com/gmarceau/misty-config-py)
+      — its README documents the pattern and usage.
+- **CLI errors**: domain errors (`SyncError`, …) subclass a `CLIError` base;
+      the top-level entry point catches `CLIError` and also
+      `misty_config.ConfigError`, prints to stderr, exits 2 — subcommands
+      raise instead of print-and-return.
 - **go-task** `Taskfile.yml` only coordinates: each cmd is one command (usually `uv run ...`), no shell code.
 - Minimize bash scripts: any non-trivial logic goes in Python using plumbum.
 - Verify with `task check` before handing off.
