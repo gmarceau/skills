@@ -23,19 +23,23 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 
    Use `bd create … --description` for a new bead, or `bd update <id>
    --description` for an existing one.
-2. **Launch:** `hcs launch [--cwd <repo>] <bead>...`. This starts one
-   interactive Claude per bead. Each one is named after its bead, gets its own
-   tab, and receives the protocol through the `subagent` template: claim the
-   bead, do it, close it or add notes, end with a `REPORT:` line.
+2. **Launch:** `hcs launch [--cwd <repo>] [--agent opencode] <bead>...`. This
+   starts one interactive Claude per bead (or opencode on
+   `inco/glm-5.3-flash:fast` with `--agent opencode`). Each one is named after
+   its bead, gets its own tab, and receives the protocol through the
+   `subagent` (or `subagent-opencode`) template: claim the bead and do it. When
+   stuck or with a question, it asks the user in its tab and keeps going. When
+   done, it closes the bead and ends with a `REPORT: done — …` line.
 3. **Wait:** `hcs wait [--any] <bead>...`. Run it in the **foreground**, with a
    long shell-tool timeout (`timeout: 1800000`). It prints one line per child,
    for example:
    `<bead>: idle | bead=closed | REPORT: done — … | reason: …`.
-   It returns only when the child posts a new `REPORT:` line, its tab is
-   closed (`<bead>: tab closed | bead=…`), or hc errors. A turn that ends
-   without a report (the child talking with the user, idle) keeps it waiting;
-   a permission dialog prints one `blocked` note on stderr and keeps waiting.
-   Confirm the line against the bead.
+   It returns only when the child posts a new `REPORT: done` line, its tab is
+   closed (`<bead>: tab closed | bead=…`), or hc errors. Everything else
+   (questions to the user, idle turns) keeps it waiting; a permission dialog
+   prints one `blocked` note on stderr and keeps waiting. You never handle a
+   stuck child: the user answers it in its tab, or closes the tab if it gives
+   up. Confirm the line against the bead.
 4. **Close:** `hcs done <bead>...` (this kills the terminal and removes it).
    Leave a tab open only if the user asks.
 

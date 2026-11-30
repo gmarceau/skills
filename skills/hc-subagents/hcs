@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """hcs: run beads as visible hc subagents.
 
-  hcs launch [--cwd DIR] BEAD...   one subagent per bead, named after it, own Herdr tab
-  hcs wait [--any] BEAD...         block until all (or the first) post a new REPORT:
-                                   line or have their tab closed; one line each:
-                                   bead, hc status, bead status, report
+  hcs launch [--cwd DIR] [--agent claude|opencode] BEAD...
+                                   one subagent per bead, named after it, own Herdr tab
+                                   (default agent: claude; opencode uses the model
+                                   set in ~/.config/opencode/opencode.jsonc)
+  hcs wait [--any] BEAD...         block until all (or the first) post a new
+                                   'REPORT: done — ...' line or have their tab closed;
+                                   one line each: bead, hc status, bead status, report
   hcs done BEAD...                 kill and remove their terminals
+
+Children ask the user in their tab when stuck; they write REPORT: only when done.
 """
 import json
 import os
@@ -15,8 +20,13 @@ import sys
 import threading
 import time
 
-TEMPLATE = "subagent"
+# agent -> hc template (a .md file beside this script)
+TEMPLATES = {"claude": "subagent", "opencode": "subagent-opencode"}
+# Agents hc can't read the status of: hc run doesn't deliver the task, so hcs
+# sends it once this text is on screen, and hcs wait polls the screen faster.
+READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
+CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
 POLL = 5  # seconds between checks while the child sits idle without a report
 STATE_DIR = os.path.expanduser("~/.cache/hcs")  # last report returned, per bead
 
@@ -39,40 +49,78 @@ def space():
         return None
 
 
-def ensure_template():
-    """Link subagent.md (beside this script) into hc's templates folder."""
-    dest = os.path.expanduser(f"~/.config/herdr-core/templates/{TEMPLATE}.md")
+def template_src(name):
+    return os.path.join(os.path.dirname(os.path.realpath(__file__)), f"{name}.md")
+
+
+def template_body(name):
+    """The protocol text: everything after the frontmatter's closing '---'."""
+    with open(template_src(name)) as f:
+        return f.read().split("\n---\n", 1)[1].strip()
+
+
+def ensure_template(name):
+    """Link <name>.md (beside this script) into hc's templates folder."""
+    dest = os.path.expanduser(f"~/.config/herdr-core/templates/{name}.md")
     if os.path.exists(dest):
         return
-    src = os.path.join(os.path.dirname(os.path.realpath(__file__)), f"{TEMPLATE}.md")
+    src = template_src(name)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     if os.path.lexists(dest):  # dangling link from a moved skill
         os.remove(dest)
     os.symlink(src, dest)
 
 
-def launch(beads, cwd):
-    ensure_template()
+def deliver(b, agent):
+    """Send the protocol and the bead id ourselves, once the agent's prompt shows."""
+    w = hc("wait", b, "--output", READY[agent], "--timeout", "60")
+    if "error" in w or w.get("reason") == "exit":
+        return f"its prompt never showed ({err_text(w) if 'error' in w else 'exited'})"
+    if READY[agent] not in subprocess.run(["hc", "read", "--lines", "200", b],
+                                          capture_output=True, text=True).stdout:
+        return f"'{READY[agent]}' never showed"
+    r = hc("send", b, f"{template_body(TEMPLATES[agent])} {b}")
+    return err_text(r) if "error" in r else None
+
+
+def launch(beads, cwd, agent):
+    template = TEMPLATES[agent]
+    ensure_template(template)
     sp = space()
     for b in beads:
         args = ["run", "--bg", "--name", b, "--cwd", cwd]
         if sp:
             args += ["--label", f"herdr.space={sp}", "--label", f"herdr.tab=tab-{b}"]
-        r = hc(*args, TEMPLATE, b)
+        r = hc(*args, template, b)
         fm = r.get("first_message") or {}
         if "error" in r:
             print(f"{b}: launch failed: {err_text(r)}")
+        elif not fm.get("sent") and agent in READY:
+            e = deliver(b, agent)
+            if e:
+                print(f"{b}: started {r.get('address')} but task NOT sent ({e}); "
+                      f"check `hc read {b}` before resending")
+            else:
+                print(f"{b}: started {r.get('address')} ({agent}), task sent")
         elif not fm.get("sent"):
             print(f"{b}: started {r.get('address')} but task NOT sent ({fm.get('reason')}); "
                   f"check `hc read {b}` before resending")
         else:
             print(f"{b}: started {r.get('address')}")
         if "error" not in r:
-            save_state(b, r.get("address"), None)
+            save_state(b, r.get("address"), None, agent)
 
 
+# Only 'REPORT: done — <summary>' at line start (after Claude's ⏺ or opencode's ┃).
+# The template's own example line, with its '<one-line summary>' placeholder, doesn't match.
 REPORT_RE = re.compile(
-    r"^[\s⏺●•│┃▌>*-]*(REPORT:\s*(?:done|stuck|question)\s+[—–-]{1,2}\s+\S.*)$")
+    r"^[\s⏺●•│┃▌>*-]*(REPORT:\s*done\s+[—–-]{1,2}\s+(?!<one-line summary>)\S.*)$")
+
+
+def status(x):
+    """hc's status: a string, or {'app': ..., 'state': ...} for some agents."""
+    st = x.get("status")
+    return st.get("state") if isinstance(st, dict) else st
 
 
 def err_text(r):
@@ -92,15 +140,16 @@ def load_state(b):
         return {}
 
 
-def save_state(b, address, report):
+def save_state(b, address, report, agent=None):
     os.makedirs(STATE_DIR, exist_ok=True)
+    agent = agent or load_state(b).get("agent")
     with open(state_path(b), "w") as f:
-        json.dump({"address": address, "report": report}, f)
+        json.dump({"address": address, "report": report, "agent": agent}, f)
 
 
 def reports(b):
     """The child's real REPORT: lines on its screen, oldest first.
-    The protocol's example line ('done|stuck|question') doesn't match."""
+    The protocol's example line ('<one-line summary>') doesn't match."""
     out = subprocess.run(["hc", "read", "--lines", "2000", b], capture_output=True, text=True)
     return [m.group(1).strip() for m in map(REPORT_RE.match, out.stdout.splitlines()) if m]
 
@@ -116,13 +165,14 @@ def new_report(b, address):
 
 
 def wait_one(b):
-    """Block until b posts a new REPORT: line, its tab closes, or hc errors.
-    Turn ends without a report (talking with the user, idle) keep waiting;
-    a permission dialog gets one note on stderr. Returns (kind, detail)."""
+    """Block until b posts a new 'REPORT: done' line, its tab closes, or hc errors.
+    Anything else (asking the user, idle, other text) keeps waiting; a permission
+    dialog gets one note on stderr. Returns (kind, detail)."""
     blocked = False
+    check_in = CHECK_IN_BLIND if load_state(b).get("agent") in READY else CHECK_IN
     while True:
         t0 = time.monotonic()
-        r = hc("wait", b, "--timeout", str(CHECK_IN))
+        r = hc("wait", b, "--timeout", str(check_in))
         t = hc("get", b)
         for x in (r, t):
             if "error" in x:
@@ -136,7 +186,7 @@ def wait_one(b):
         if rep:
             save_state(b, t.get("address"), rep)
             return "report", rep
-        if (r.get("status") or t.get("status")) == "blocked":
+        if (status(r) or status(t)) == "blocked":
             if not blocked:
                 print(f"{b}: blocked (a dialog in its tab awaits the user); still waiting",
                       file=sys.stderr, flush=True)
@@ -163,7 +213,7 @@ def summary(b, res):
     t = hc("get", b)
     cwd = t.get("cwd") if "error" not in t else None
     d = bead_info(b, cwd or os.getcwd())
-    parts = [f"{b}: " + ("tab closed" if kind == "closed" else t.get("status") or "idle"),
+    parts = [f"{b}: " + ("tab closed" if kind == "closed" else status(t) or "idle"),
              f"bead={d.get('status', '?')}"]
     if detail:
         parts.append(detail)
@@ -216,10 +266,18 @@ def main(argv):
         print(f"hcs {cmd}: give at least one bead id", file=sys.stderr)
         return 2
     if cmd == "launch":
-        cwd = os.getcwd()
-        if rest[:1] == ["--cwd"]:
-            cwd, rest = os.path.abspath(rest[1]), rest[2:]
-        launch(rest, cwd)
+        cwd, agent = os.getcwd(), "claude"
+        while rest[:1] in (["--cwd"], ["--agent"]) and len(rest) > 1:
+            if rest[0] == "--cwd":
+                cwd = os.path.abspath(rest[1])
+            else:
+                agent = rest[1]
+            rest = rest[2:]
+        if agent not in TEMPLATES:
+            print(f"hcs launch: unknown agent {agent!r} (one of: {', '.join(TEMPLATES)})",
+                  file=sys.stderr)
+            return 2
+        launch(rest, cwd, agent)
     elif cmd == "wait":
         any_ = rest[:1] == ["--any"]
         wait(rest[1:] if any_ else rest, any_)

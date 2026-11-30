@@ -8,8 +8,19 @@ something `hcs` doesn't cover.
 - `subagent.md` is the hc template. `hcs launch` symlinks it as
   `~/.config/herdr-core/templates/subagent.md` when the link is missing. Its command is
   `claude --permission-mode auto`. Its body is the protocol: claim the bead, do
-  it, close it or add notes, end with a `REPORT:` line. hc sends the body plus
+  it, ask the user in the tab when stuck or with a question, and only once the
+  bead is closed end with a `REPORT: done — …` line. hc sends the body plus
   the task (the bead id) as the first message, once the agent is ready.
+- `subagent-opencode.md` is the same protocol for `hcs launch --agent
+  opencode`, with command `opencode --auto` (auto-approves permissions that
+  aren't explicitly denied, like Claude's auto mode). Keep its body identical to
+  `subagent.md`'s. Interactive opencode has no `--model` flag (only `opencode
+  run` does), so the model comes from `"model": "inco/glm-5.3-flash:fast"` in
+  `~/.config/opencode/opencode.jsonc`; the tab's bottom bar shows
+  `GLM-5.3-Flash`. Never use glm-5.3 or glm-5.3:fast (gone), nor
+  `anthropic/*` (opencode can't use the Claude Max subscription since March
+  2026). If hc reports the first message unsent, `hcs launch` waits for
+  opencode's `Ask anything` prompt and sends the body plus the bead id itself.
 - `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `wait`, `read`,
   `get`, `kill` and `rm`, plus `bd show`. It isn't called `sa`, because that
   name would shadow `/usr/sbin/sa`.
@@ -35,16 +46,19 @@ something `hcs` doesn't cover.
   and waits in one call.
 - **`hcs wait` waits for a report, not a turn end.** It loops `hc wait
   --timeout 60` plus `hc get`, and reads the screen after each for a real
-  `REPORT: done|stuck|question — …` line (at line start, after Claude's `⏺`
-  and indent; the protocol's own example line doesn't match). A report counts
-  only if it comes after the last one `hcs wait` returned for that terminal,
+  `REPORT: done — …` line (at line start, after Claude's `⏺`, opencode's `┃`
+  and indent). The protocol's own example line, with its `<one-line summary>`
+  placeholder, doesn't match, and neither does a stray `REPORT: stuck` or
+  `REPORT: question`. Stuck children are the user's to handle, in the tab.
+  A report counts only if it comes after the last one `hcs wait` returned for
+  that terminal,
   kept in `~/.cache/hcs/<bead>.json` (reset by `hcs launch`, removed by
   `hcs done`), so a child that finished before the wait began still returns,
   and an old report doesn't satisfy a wait after `hc send`. A finished or
   missing terminal returns `tab closed`: `hc wait` returns at once with
   `reason: exit` on a killed terminal and `not_found` on a removed one, so no
   extra polling is needed. For a plain program (no turns) a report is noticed
-  at the next 60 s check-in.
+  at the next 60 s check-in (10 s for an opencode child).
 
 ## Raw hc, when `hcs` doesn't fit
 
@@ -57,8 +71,9 @@ hc kill <bead>; hc rm <bead>
 ```
 
 A different agent CLI or model: copy `subagent.md` to a new template with
-another `command:`, keeping it interactive (for example `opencode`; Codex
-needs `--no-daemon`).
+another `command:`, keeping it interactive (Codex needs `--no-daemon`), and
+add it to `TEMPLATES` in `hcs` (plus `READY` if hc can't deliver its first
+message).
 
 ## Failures
 
