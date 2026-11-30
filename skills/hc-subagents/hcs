@@ -32,13 +32,33 @@ STATE_DIR = os.path.expanduser("~/.cache/hcs")  # last report returned, per bead
 
 
 def hc(*args):
+    """One hc JSON call: its parsed JSON, with errors always
+    {'error': {'kind': ..., 'message': ...}} ('unknown' kind for plain text)."""
     out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
     for text in (out.stdout, out.stderr):  # hc puts error JSON on stderr
         try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            pass
-    return {"error": (out.stderr or out.stdout).strip()}
+            r = json.loads(text)
+        except ValueError:
+            continue
+        e = r.get("error")
+        if isinstance(e, str):  # some hc errors are a bare string
+            e = r["error"] = {"kind": "unknown", "message": e}
+        if isinstance(e, dict):
+            e.setdefault("kind", "unknown")
+        return r
+    return {"error": {"kind": "unknown",
+                      "message": (out.stderr or out.stdout).strip()
+                                 or f"hc {' '.join(args)}: exit {out.returncode}"}}
+
+
+def hc_read(b, lines):
+    """hc read as raw screen text; raises on failure, so a lost read is never
+    mistaken for 'no new report yet'."""
+    out = subprocess.run(["hc", "read", "--lines", str(lines), b], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout).strip()
+                           or f"hc read {b}: exit {out.returncode}")
+    return out.stdout
 
 
 def space():
@@ -76,8 +96,7 @@ def deliver(b, agent):
     w = hc("wait", b, "--output", READY[agent], "--timeout", "60")
     if "error" in w or w.get("reason") == "exit":
         return f"its prompt never showed ({err_text(w) if 'error' in w else 'exited'})"
-    if READY[agent] not in subprocess.run(["hc", "read", "--lines", "200", b],
-                                          capture_output=True, text=True).stdout:
+    if READY[agent] not in hc_read(b, 200):
         return f"'{READY[agent]}' never showed"
     r = hc("send", b, f"{template_body(TEMPLATES[agent])} {b}")
     return err_text(r) if "error" in r else None
@@ -124,8 +143,7 @@ def status(x):
 
 
 def err_text(r):
-    e = r.get("error")
-    return e.get("message", str(e)) if isinstance(e, dict) else str(e)
+    return r["error"]["message"]
 
 
 def state_path(b):
@@ -150,8 +168,7 @@ def save_state(b, address, report, agent=None):
 def reports(b):
     """The child's real REPORT: lines on its screen, oldest first.
     The protocol's example line ('<one-line summary>') doesn't match."""
-    out = subprocess.run(["hc", "read", "--lines", "2000", b], capture_output=True, text=True)
-    return [m.group(1).strip() for m in map(REPORT_RE.match, out.stdout.splitlines()) if m]
+    return [m.group(1).strip() for m in map(REPORT_RE.match, hc_read(b, 2000).splitlines()) if m]
 
 
 def new_report(b, address):
@@ -176,8 +193,7 @@ def wait_one(b):
         t = hc("get", b)
         for x in (r, t):
             if "error" in x:
-                e = x["error"]
-                if isinstance(e, dict) and e.get("kind") == "not_found":
+                if x["error"]["kind"] == "not_found":
                     return "closed", None
                 return "error", err_text(x)
         rep = new_report(b, t.get("address"))
