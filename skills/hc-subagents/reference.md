@@ -33,6 +33,18 @@ something `hcs` doesn't cover.
   caller, `hc wait` waits for the turn that send started. Both were tested from
   ECA, so no turn-counting loop is needed. `hc send --wait <t> '<text>'` sends
   and waits in one call.
+- **`hcs wait` waits for a report, not a turn end.** It loops `hc wait
+  --timeout 60` plus `hc get`, and reads the screen after each for a real
+  `REPORT: done|stuck|question — …` line (at line start, after Claude's `⏺`
+  and indent; the protocol's own example line doesn't match). A report counts
+  only if it comes after the last one `hcs wait` returned for that terminal,
+  kept in `~/.cache/hcs/<bead>.json` (reset by `hcs launch`, removed by
+  `hcs done`), so a child that finished before the wait began still returns,
+  and an old report doesn't satisfy a wait after `hc send`. A finished or
+  missing terminal returns `tab closed`: `hc wait` returns at once with
+  `reason: exit` on a killed terminal and `not_found` on a removed one, so no
+  extra polling is needed. For a plain program (no turns) a report is noticed
+  at the next 60 s check-in.
 
 ## Raw hc, when `hcs` doesn't fit
 
@@ -53,10 +65,10 @@ needs `--no-daemon`).
 - `task NOT sent` at launch: run `hc read <bead>`. A trust dialog may need
   `hc keys <bead> down enter`. Send the task only after reading the screen,
   because it may have arrived anyway.
-- `blocked` status: the child is waiting on a permission dialog the user
-  should answer in its tab.
-- No `REPORT:` line and the bead is still open: the child is talking with the
-  user. Leave it be, and wait again later.
+- `blocked` on stderr: the child is waiting on a permission dialog the user
+  should answer in its tab. `hcs wait` keeps waiting.
+- `tab closed`: the user closed the child's tab, or it exited or was removed.
+  Read the bead status and notes on that line before relaunching.
 
 ## Planner inside herdr-core
 

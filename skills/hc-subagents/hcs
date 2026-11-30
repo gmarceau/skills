@@ -2,26 +2,33 @@
 """hcs: run beads as visible hc subagents.
 
   hcs launch [--cwd DIR] BEAD...   one subagent per bead, named after it, own Herdr tab
-  hcs wait [--any] BEAD...         block until all (or the first) stop working;
-                                   one line each: bead, hc status, bead status, report
+  hcs wait [--any] BEAD...         block until all (or the first) post a new REPORT:
+                                   line or have their tab closed; one line each:
+                                   bead, hc status, bead status, report
   hcs done BEAD...                 kill and remove their terminals
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import time
 
 TEMPLATE = "subagent"
-CHECK_IN = 300  # seconds per hc wait call; hcs wait loops over them
+CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
+POLL = 5  # seconds between checks while the child sits idle without a report
+STATE_DIR = os.path.expanduser("~/.cache/hcs")  # last report returned, per bead
 
 
 def hc(*args):
     out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
-    try:
-        return json.loads(out.stdout)
-    except json.JSONDecodeError:
-        return {"error": (out.stderr or out.stdout).strip()}
+    for text in (out.stdout, out.stderr):  # hc puts error JSON on stderr
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+    return {"error": (out.stderr or out.stdout).strip()}
 
 
 def space():
@@ -54,20 +61,90 @@ def launch(beads, cwd):
         r = hc(*args, TEMPLATE, b)
         fm = r.get("first_message") or {}
         if "error" in r:
-            print(f"{b}: launch failed: {r['error']}")
+            print(f"{b}: launch failed: {err_text(r)}")
         elif not fm.get("sent"):
             print(f"{b}: started {r.get('address')} but task NOT sent ({fm.get('reason')}); "
                   f"check `hc read {b}` before resending")
         else:
             print(f"{b}: started {r.get('address')}")
+        if "error" not in r:
+            save_state(b, r.get("address"), None)
+
+
+REPORT_RE = re.compile(
+    r"^[\s⏺●•│┃▌>*-]*(REPORT:\s*(?:done|stuck|question)\s+[—–-]{1,2}\s+\S.*)$")
+
+
+def err_text(r):
+    e = r.get("error")
+    return e.get("message", str(e)) if isinstance(e, dict) else str(e)
+
+
+def state_path(b):
+    return os.path.join(STATE_DIR, f"{b}.json")
+
+
+def load_state(b):
+    try:
+        with open(state_path(b)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(b, address, report):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(state_path(b), "w") as f:
+        json.dump({"address": address, "report": report}, f)
+
+
+def reports(b):
+    """The child's real REPORT: lines on its screen, oldest first.
+    The protocol's example line ('done|stuck|question') doesn't match."""
+    out = subprocess.run(["hc", "read", "--lines", "2000", b], capture_output=True, text=True)
+    return [m.group(1).strip() for m in map(REPORT_RE.match, out.stdout.splitlines()) if m]
+
+
+def new_report(b, address):
+    """The last real report after the one hcs last returned for this terminal."""
+    reps = reports(b)
+    st = load_state(b)
+    seen = st.get("report") if st.get("address") == address else None
+    if seen in reps:
+        reps = reps[len(reps) - reps[::-1].index(seen):]
+    return reps[-1] if reps else None
 
 
 def wait_one(b):
-    """Block until b stops working. Returns hc's last wait result."""
+    """Block until b posts a new REPORT: line, its tab closes, or hc errors.
+    Turn ends without a report (talking with the user, idle) keep waiting;
+    a permission dialog gets one note on stderr. Returns (kind, detail)."""
+    blocked = False
     while True:
+        t0 = time.monotonic()
         r = hc("wait", b, "--timeout", str(CHECK_IN))
-        if "error" in r or r.get("ended"):
-            return r
+        t = hc("get", b)
+        for x in (r, t):
+            if "error" in x:
+                e = x["error"]
+                if isinstance(e, dict) and e.get("kind") == "not_found":
+                    return "closed", None
+                return "error", err_text(x)
+        rep = new_report(b, t.get("address"))
+        if t.get("state") != "live" or r.get("reason") == "exit":
+            return "closed", rep
+        if rep:
+            save_state(b, t.get("address"), rep)
+            return "report", rep
+        if (r.get("status") or t.get("status")) == "blocked":
+            if not blocked:
+                print(f"{b}: blocked (a dialog in its tab awaits the user); still waiting",
+                      file=sys.stderr, flush=True)
+            blocked = True
+        else:
+            blocked = False
+        if time.monotonic() - t0 < POLL:  # hc wait returns at once on an idle turn
+            time.sleep(POLL)
 
 
 def bead_info(b, cwd):
@@ -79,25 +156,17 @@ def bead_info(b, cwd):
         return {}
 
 
-def report_line(b):
-    out = subprocess.run(["hc", "read", "--lines", "300", b], capture_output=True, text=True)
-    lines = [l.strip() for l in out.stdout.splitlines() if "REPORT:" in l]
-    return lines[-1][lines[-1].index("REPORT:"):] if lines else None
-
-
-def summary(b, r):
-    if "error" in r:
-        return f"{b}: hc error: {r['error']}"
+def summary(b, res):
+    kind, detail = res
+    if kind == "error":
+        return f"{b}: hc error: {detail}"
     t = hc("get", b)
-    cwd = t.get("cwd") or os.getcwd()
-    status = r.get("status") or t.get("state")
-    d = bead_info(b, cwd)
-    rep = report_line(b)
-    parts = [f"{b}: {status}", f"bead={d.get('status', '?')}"]
-    if rep:
-        parts.append(rep)
-    else:
-        parts.append("no REPORT line (maybe talking with the user)")
+    cwd = t.get("cwd") if "error" not in t else None
+    d = bead_info(b, cwd or os.getcwd())
+    parts = [f"{b}: " + ("tab closed" if kind == "closed" else t.get("status") or "idle"),
+             f"bead={d.get('status', '?')}"]
+    if detail:
+        parts.append(detail)
     if d.get("close_reason"):
         parts.append(f"reason: {d['close_reason']}")
     if d.get("notes"):
@@ -119,10 +188,10 @@ def wait(beads, any_):
         threading.Thread(target=run, args=(b,), daemon=True).start()
     with done:
         done.wait_for(lambda: len(results) >= (1 if any_ else len(beads)))
-        finished = list(results)
+        finished = dict(results)
     for b in beads:
         if b in finished:
-            print(summary(b, results[b]))
+            print(summary(b, finished[b]))
         else:
             print(f"{b}: still working")
 
@@ -131,7 +200,11 @@ def finish(beads):
     for b in beads:
         hc("kill", b)
         r = hc("rm", b)
-        print(f"{b}: " + ("removed" if "removed" in r else f"rm: {r.get('error')}"))
+        try:
+            os.remove(state_path(b))
+        except OSError:
+            pass
+        print(f"{b}: " + ("removed" if "removed" in r else f"rm: {err_text(r)}"))
 
 
 def main(argv):

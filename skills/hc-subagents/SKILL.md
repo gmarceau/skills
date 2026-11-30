@@ -30,9 +30,12 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 3. **Wait:** `hcs wait [--any] <bead>...`. Run it in the **foreground**, with a
    long shell-tool timeout (`timeout: 1800000`). It prints one line per child,
    for example:
-   `<bead>: done | bead=closed | REPORT: done — … | reason: …`.
-   Confirm the line against the bead. `bead=open` with no `REPORT` means the
-   child is talking with the user, so leave it be and wait again later.
+   `<bead>: idle | bead=closed | REPORT: done — … | reason: …`.
+   It returns only when the child posts a new `REPORT:` line, its tab is
+   closed (`<bead>: tab closed | bead=…`), or hc errors. A turn that ends
+   without a report (the child talking with the user, idle) keeps it waiting;
+   a permission dialog prints one `blocked` note on stderr and keeps waiting.
+   Confirm the line against the bead.
 4. **Close:** `hcs done <bead>...` (this kills the terminal and removes it).
    Leave a tab open only if the user asks.
 
