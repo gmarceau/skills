@@ -29,42 +29,23 @@ SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 
 
 def hc(*args):
-    """One hc JSON call: its parsed JSON, with errors always
-    {'error': {'kind': ..., 'message': ...}} ('unknown' kind for plain text)."""
+    """One hc JSON call: its JSON, or on failure hc's error JSON from stderr,
+    {'error': {'kind': ..., 'message': ...}}. Non-JSON output crashes."""
     out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
-    for text in (out.stdout, out.stderr):  # hc puts error JSON on stderr
-        try:
-            r = json.loads(text)
-        except ValueError:
-            continue
-        e = r.get("error")
-        if isinstance(e, str):  # some hc errors are a bare string
-            e = r["error"] = {"kind": "unknown", "message": e}
-        if isinstance(e, dict):
-            e.setdefault("kind", "unknown")
-        return r
-    return {"error": {"kind": "unknown",
-                      "message": (out.stderr or out.stdout).strip()
-                                 or f"hc {' '.join(args)}: exit {out.returncode}"}}
+    return json.loads(out.stdout if out.returncode == 0 else out.stderr)
 
 
 def hc_read(b, lines):
-    """hc read as raw screen text; raises on failure, so a lost read is never
+    """hc read as raw screen text; a failed read crashes, so it is never
     mistaken for 'no new report yet'."""
-    out = subprocess.run(["hc", "read", "--lines", str(lines), b], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError((out.stderr or out.stdout).strip()
-                           or f"hc read {b}: exit {out.returncode}")
-    return out.stdout
+    return subprocess.run(["hc", "read", "--lines", str(lines), b],
+                          stdout=subprocess.PIPE, text=True, check=True).stdout
 
 
 def space():
-    """The active Herdr space id, for labelling the tabs; None if unreadable."""
-    try:
-        with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
-            return json.load(f)["active"]
-    except (OSError, KeyError, ValueError):
-        return None
+    """The active Herdr space id, for labelling the tabs."""
+    with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
+        return json.load(f)["active"]
 
 
 def template_src(name):
@@ -109,10 +90,8 @@ def launch(beads, cwd, agent):
     ensure_template(template)
     sp = space()
     for b in beads:
-        args = ["run", "--bg", "--name", b, "--cwd", cwd]
-        if sp:
-            args += ["--label", f"herdr.space={sp}", "--label", f"herdr.tab=tab-{b}"]
-        r = hc(*args, template, b)
+        r = hc("run", "--bg", "--name", b, "--cwd", cwd, "--label", f"herdr.space={sp}",
+               "--label", f"herdr.tab=tab-{b}", template, b)
         fm = r.get("first_message") or {}
         if "error" in r:
             print(f"{b}: launch failed: {err_text(r)}")
@@ -199,7 +178,7 @@ def wait_one(b):
     line, ('closed', report-or-None) when its tab closes or is gone, or
     ('error', message) on an hc error. Anything else (a question to the user,
     an idle turn) keeps it waiting; a permission dialog gets one note on
-    stderr; a lost screen read raises."""
+    stderr; a lost screen read or a failed hc label crashes."""
     check_in = CHECK_IN_BLIND if blind(hc("get", b)) else CHECK_IN
     blocked = False
     while True:
@@ -214,9 +193,8 @@ def wait_one(b):
         if kind:
             if kind[1]:  # returning a report: everything on screen is now seen
                 m = hc("label", b, f"{SEEN}={len(reps)}")
-                if "error" in m:  # the report still goes out; a later wait repeats it
-                    print(f"{b}: couldn't mark its reports seen: {err_text(m)}",
-                          file=sys.stderr)
+                if "error" in m:  # crash: unlabelled, a rerun returns the same report
+                    raise RuntimeError(m["error"])
             return kind
         if "blocked" in (status(r), status(t)):
             if not blocked:

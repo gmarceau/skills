@@ -36,13 +36,13 @@ class FakeHC:
 
 
 def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
-               cwd="/tmp/proj", space=None, deliver_result=None):
+               cwd="/tmp/proj", space="s1", deliver_result=None):
     """Run hcs.launch with every hc touchpoint stubbed.
 
     Returns (FakeHC, templates, delivered, out): hc's recorded calls, the
     names passed to ensure_template, deliver's call args, and what launch
-    printed. space defaults to None (no Herdr space active) and deliver_result
-    to None (delivery always succeeded — irrelevant unless agent is opencode).
+    printed. space is the active Herdr space id; deliver_result defaults to
+    None (delivery always succeeded — irrelevant unless agent is opencode).
     """
     fake_hc = FakeHC(replies)
     monkeypatch.setattr(hcs, "hc", fake_hc)
@@ -140,13 +140,16 @@ def test_main_done_calls_finish(hcs, monkeypatch):
 # ---------------------------------- launch ----------------------------------
 
 
+RUN_CALL = ("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
+            "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1", "subagent", "bd-1")
+
+
 def test_launch_hc_error_prints_failed(hcs, monkeypatch, capsys, tmp_path):
     """A hc run error reports 'launch failed'; no files are written anywhere."""
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"error": {"kind": "unknown", "message": "herdr says no"}}])
     assert run.out == "bd-1: launch failed: herdr says no\n"
-    assert run.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
-                             "subagent", "bd-1")]
+    assert run.hc.calls == [RUN_CALL]
     assert run.templates == ["subagent"]
     assert list(tmp_path.iterdir()) == []
 
@@ -191,19 +194,17 @@ def test_launch_opencode_undelivered_prints_not_sent(hcs, monkeypatch, capsys):
                        "check `hc read bd-1` before resending\n")
 
 
-def test_launch_space_args_toggle_labels(hcs, monkeypatch, capsys):
-    """--label args appear (in place, before the template) only with a space."""
-    with_space = run_launch(hcs, monkeypatch, capsys, agent="claude",
-                            replies=[{"address": "a1", "first_message": {"sent": True}}],
-                            space="s1")
-    assert with_space.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
-                                    "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1",
-                                    "subagent", "bd-1")]
-    without = run_launch(hcs, monkeypatch, capsys, agent="claude",
-                         replies=[{"address": "a1", "first_message": {"sent": True}}],
-                         space=None)
-    assert without.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
-                                 "subagent", "bd-1")]
+def test_launch_labels_tab_with_space(hcs, monkeypatch, capsys):
+    """The Herdr space and tab --label args come before the template."""
+    run = run_launch(hcs, monkeypatch, capsys, agent="claude",
+                     replies=[{"address": "a1", "first_message": {"sent": True}}])
+    assert run.hc.calls == [RUN_CALL]
+
+
+def test_space_crashes_without_herdr_view(hcs):
+    """No Herdr view file (HOME is an empty tmp dir): space() crashes."""
+    with pytest.raises(FileNotFoundError):
+        hcs.space()
 
 
 # --------------------------------- deliver -----------------------------------

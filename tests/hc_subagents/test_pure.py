@@ -331,13 +331,14 @@ def test_wait_one_skips_reports_labelled_seen(hcs, monkeypatch):
     assert sleeps == [hcs.POLL]  # it really idled once first
 
 
-def test_wait_one_label_error_still_returns_report(hcs, monkeypatch, capsys):
-    """If hc label fails, the report still goes out, with a stderr note."""
+def test_wait_one_label_error_crashes(hcs, monkeypatch):
+    """If hc label fails, hcs crashes with hc's raw error (the report stays
+    unlabelled, so a rerun returns it)."""
     fake = FakeHc(first_get() + wait_get({}, tab())
                   + [("label", {"error": {"kind": "runtime", "message": "nope"}})])
     stub_loop(monkeypatch, hcs, fake, FakeReports([["REPORT: done — x"]]), [])
-    assert hcs.wait_one("sk-w.6") == ("report", "REPORT: done — x")
-    assert "sk-w.6: couldn't mark its reports seen: nope" in capsys.readouterr().err
+    with pytest.raises(RuntimeError, match="nope"):
+        hcs.wait_one("sk-w.6")
 
 
 @pytest.mark.parametrize("script,expected", [
