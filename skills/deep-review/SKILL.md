@@ -11,10 +11,11 @@ Requires bd (beads) for tracking. Scope = the repo's new, uncommitted code: `git
 
 Default themes:
 1. Code quality
-2. Functional decomposition
+2. Functional decomposition including "say what you do; do what you say"
 3. Data modeling
 4. Docstrings — brief and precise, TLDR-like
-5. mock-based testing strategy
+5. Mock-based testing strategy
+6. Candidate simplifying assumptions, in the spirit of KIS (Keep it Simple)
 
 Each subagent: read the code, return concrete findings only (file:line, why it matters, suggested fix). No edits.
 
@@ -40,4 +41,4 @@ Produces implementation order with parallelism (phases; parallel only where file
 
 ## 6. Review together
 
-Independently verify (rerun gates, spot-check diffs, `bd list`). Summarize what landed; user decides on push/sync.
+Independently verify (rerun gates, spot-check diffs, `bd list`). Summarize what landed; user decides on close/push/sync.
