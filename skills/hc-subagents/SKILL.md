@@ -1,107 +1,45 @@
 ---
 name: hc-subagents
-description: Launch and steer interactive AI subagents through Herdr (`hc`) — background runs with named tabs, wait/read collection, REPORT line verification, and steering/interruption. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or -p mode agents; assumes the user watches each subagent tab.
+description: Launch and steer interactive AI subagents through Herdr (`hc`) — one visible tab per bead, launched, collected and closed with the `hcs` helper. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or -p mode agents; assumes the user watches each subagent tab.
 ---
 
-# Subagents run through `hc` (Herdr desktop app)
+# Subagents run through Herdr's `hc` and the subagent utility `hcs`, one per bead
 
-Launch subagents with `hc`, so they appear in the Herdr desktop app. Never
-spawn them invisibly in-process (e.g. harness-native spawn tools): the user
-watches each subagent in its tab, answers its questions, and steers it.
-Everything below serves that.
+The user watches each subagent in its own Herdr tab, answers its questions and
+steers it. So never spawn subagents invisibly in-process (for example with a
+harness's native spawn tool). If something fails, or you need to do something
+`hcs` doesn't cover, read `reference.md`.
 
-## 1. Launch
+If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hcs`.
 
-```sh
-hc run --bg --name <name> \
-  --label herdr.space=<space-id> --label herdr.tab=<fresh-tab-id> \
-  -- claude --permission-mode auto '<prompt>'
-```
+## Happy path
 
-`<prompt>` is the short prompt from step 2, not the task itself.
+1. **Write the task into a bead.** The child receives only the bead id, so the
+   bead must hold everything:
+   - the goal and the context the child needs;
+   - its scope: which files are its own, and what not to touch;
+   - the acceptance criteria and how to verify them;
+   - what to deliver.
 
-- **Interactive, never `claude -p`.** Print mode (`-p`) shows nothing until it
-  exits, so the tab stays blank and the agent can't be steered. Other agent
-  CLIs (e.g. `opencode`) are fine, in their interactive mode.
-- **Prompt last, no `--allowedTools`.** That flag takes several values and
-  swallows a prompt placed after it.
-- **Labels give the agent its own tab.** `<space-id>` is the `active` value in
-  `~/.config/herdr-app/view.json`; any tab id Herdr doesn't know becomes a new
-  tab. Launched from inside a Herdr terminal, the labels are optional — the
-  agent already shows in the parent tab. Launched from an editor, it is
-  invisible without them.
+   Use `bd create … --description` for a new bead, or `bd update <id>
+   --description` for an existing one.
+2. **Launch:** `hcs launch [--cwd <repo>] <bead>...`. This starts one
+   interactive Claude per bead. Each one is named after its bead, gets its own
+   tab, and receives the protocol through the `subagent` template: claim the
+   bead, do it, close it or add notes, end with a `REPORT:` line.
+3. **Wait:** `hcs wait [--any] <bead>...`. Run it in the **foreground**, with a
+   long shell-tool timeout (`timeout: 1800000`). It prints one line per child,
+   for example:
+   `<bead>: done | bead=closed | REPORT: done — … | reason: …`.
+   Confirm the line against the bead. `bead=open` with no `REPORT` means the
+   child is talking with the user, so leave it be and wait again later.
+4. **Close:** `hcs done <bead>...` (this kills the terminal and removes it).
+   Leave a tab open only if the user asks.
 
-## 2. Put the task in the bead, keep the prompt short
+## Steering
 
-The bead is the single record of the task. Write the task there **before**
-launching, and never repeat it in the prompt. The user and later agents can
-then read it with `bd show`, and it can't drift from what the child was told.
-
-**The bead** (`bd create … --description`, or `bd update <id> --description`
-if the bead already exists) holds the whole task:
-
-- the goal and the context the child needs (decisions, prior beads, facts);
-- the **scope**: which files are the child's, and what not to touch;
-- the acceptance criteria, and how to verify them;
-- what to deliver, and where (code, `bd update --notes`, `bd close --reason`).
-
-**The prompt** holds only the protocol, and points at the bead:
-
-```text
-You are a subagent. The user is watching this tab and may steer you.
-Your task is bead <id>: run `bd show <id>`, claim it with
-`bd update <id> --claim`, and do what it says.
-When done or stuck, put the details in the bead (`bd close <id> --reason …`,
-or `bd update <id> --notes …` when stuck), then end your final message with
-one line: REPORT: done|stuck|question — <one-line summary>
-```
-
-Only if the planner runs inside hc (`$HC_TERMINAL_ID` is set), add a line to
-the prompt: `then run hc send <planner-id> "<the REPORT line>"`. Write the
-actual id into it, so the child never has to look it up.
-
-If the task changes mid-run, update the bead, then point the child at it with
-`hc send <name> 'bead <id> was updated; re-read it'`.
-
-## 3. Wait and collect
-
-An interactive agent doesn't exit when done. `hc wait` returns when its turn
-ends — either finished or waiting on the user.
-
-- **In an editor session (e.g. ECA):** wait in the **foreground**, as a
-  blocking shell call with a long tool timeout. Don't use a background job:
-  the editor only reports its completion when the user next sends a message,
-  so you wake up late or not at all. While you wait, the user can still steer
-  the child in its tab, or interrupt you to talk.
-
-  `hc wait` returns at once if the child's *previous* turn is still marked
-  done, for example right after you `hc send` it a new instruction. So loop
-  until the turn number has advanced past the one you sent from:
-
-  ```sh
-  t0=<turn before launch/send, 0 for a fresh launch>
-  while :; do
-    hc wait <name> --timeout 300 >/dev/null
-    read st turn < <(hc get <name> | python3 -c 'import json,sys
-  d=json.load(sys.stdin); print((d.get("status") or {}).get("state"), d["turn"])')
-    [ "$st" != working ] && [ "$turn" -gt "$t0" ] && break
-  done
-  ```
-- **In herdr-core:** `hc wait --children any`. A wake-up with
-  `reason: message` is a child's report arriving; `reason: timeout` is just a
-  check-in, so wait again.
-
-Then `hc read --lines 60 <name>` and look for the REPORT line:
-
-- **Found:** confirm it against the bead.
-- **Missing:** the child is mid-conversation with the user; leave it be.
-
-Steer with `hc send <name> '<text>'` or interrupt with `hc interrupt <name>`.
-
-## 4. Close
-
-Once the work is done and you have read the output: `hc kill <name>`, then
-`hc rm <name>`. Don't launch with `--rm` — the tab would vanish on kill,
-before you could read it.
-
-Leave a tab open only when the user asks.
+- `hc send <bead> '<text>'`, then `hcs wait <bead>`. This waits for the turn
+  your send started.
+- If the task changes, update the bead, then
+  `hc send <bead> 'bead <id> was updated; re-read it'`.
+- To stop the current turn: `hc interrupt <bead>`.

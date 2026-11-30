@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""hcs: run beads as visible hc subagents.
+
+  hcs launch [--cwd DIR] BEAD...   one subagent per bead, named after it, own Herdr tab
+  hcs wait [--any] BEAD...         block until all (or the first) stop working;
+                                   one line each: bead, hc status, bead status, report
+  hcs done BEAD...                 kill and remove their terminals
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+
+TEMPLATE = "subagent"
+CHECK_IN = 300  # seconds per hc wait call; hcs wait loops over them
+
+
+def hc(*args):
+    out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
+    try:
+        return json.loads(out.stdout)
+    except json.JSONDecodeError:
+        return {"error": (out.stderr or out.stdout).strip()}
+
+
+def space():
+    try:
+        with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
+            return json.load(f)["active"]
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def ensure_template():
+    """Link subagent.md (beside this script) into hc's templates folder."""
+    dest = os.path.expanduser(f"~/.config/herdr-core/templates/{TEMPLATE}.md")
+    if os.path.exists(dest):
+        return
+    src = os.path.join(os.path.dirname(os.path.realpath(__file__)), f"{TEMPLATE}.md")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.lexists(dest):  # dangling link from a moved skill
+        os.remove(dest)
+    os.symlink(src, dest)
+
+
+def launch(beads, cwd):
+    ensure_template()
+    sp = space()
+    for b in beads:
+        args = ["run", "--bg", "--name", b, "--cwd", cwd]
+        if sp:
+            args += ["--label", f"herdr.space={sp}", "--label", f"herdr.tab=tab-{b}"]
+        r = hc(*args, TEMPLATE, b)
+        fm = r.get("first_message") or {}
+        if "error" in r:
+            print(f"{b}: launch failed: {r['error']}")
+        elif not fm.get("sent"):
+            print(f"{b}: started {r.get('address')} but task NOT sent ({fm.get('reason')}); "
+                  f"check `hc read {b}` before resending")
+        else:
+            print(f"{b}: started {r.get('address')}")
+
+
+def wait_one(b):
+    """Block until b stops working. Returns hc's last wait result."""
+    while True:
+        r = hc("wait", b, "--timeout", str(CHECK_IN))
+        if "error" in r or r.get("ended"):
+            return r
+
+
+def bead_info(b, cwd):
+    out = subprocess.run(["bd", "show", b, "--json"], capture_output=True, text=True, cwd=cwd)
+    try:
+        d = json.loads(out.stdout)
+        return d[0] if isinstance(d, list) else d
+    except (json.JSONDecodeError, IndexError):
+        return {}
+
+
+def report_line(b):
+    out = subprocess.run(["hc", "read", "--lines", "300", b], capture_output=True, text=True)
+    lines = [l.strip() for l in out.stdout.splitlines() if "REPORT:" in l]
+    return lines[-1][lines[-1].index("REPORT:"):] if lines else None
+
+
+def summary(b, r):
+    if "error" in r:
+        return f"{b}: hc error: {r['error']}"
+    t = hc("get", b)
+    cwd = t.get("cwd") or os.getcwd()
+    status = r.get("status") or t.get("state")
+    d = bead_info(b, cwd)
+    rep = report_line(b)
+    parts = [f"{b}: {status}", f"bead={d.get('status', '?')}"]
+    if rep:
+        parts.append(rep)
+    else:
+        parts.append("no REPORT line (maybe talking with the user)")
+    if d.get("close_reason"):
+        parts.append(f"reason: {d['close_reason']}")
+    if d.get("notes"):
+        parts.append(f"notes: {d['notes'].strip().splitlines()[-1]}")
+    return " | ".join(parts)
+
+
+def wait(beads, any_):
+    results = {}
+    done = threading.Condition()
+
+    def run(b):
+        r = wait_one(b)
+        with done:
+            results[b] = r
+            done.notify()
+
+    for b in beads:
+        threading.Thread(target=run, args=(b,), daemon=True).start()
+    with done:
+        done.wait_for(lambda: len(results) >= (1 if any_ else len(beads)))
+        finished = list(results)
+    for b in beads:
+        if b in finished:
+            print(summary(b, results[b]))
+        else:
+            print(f"{b}: still working")
+
+
+def finish(beads):
+    for b in beads:
+        hc("kill", b)
+        r = hc("rm", b)
+        print(f"{b}: " + ("removed" if "removed" in r else f"rm: {r.get('error')}"))
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = argv[1], argv[2:]
+    if not [a for a in rest if not a.startswith("-")]:
+        print(f"hcs {cmd}: give at least one bead id", file=sys.stderr)
+        return 2
+    if cmd == "launch":
+        cwd = os.getcwd()
+        if rest[:1] == ["--cwd"]:
+            cwd, rest = os.path.abspath(rest[1]), rest[2:]
+        launch(rest, cwd)
+    elif cmd == "wait":
+        any_ = rest[:1] == ["--any"]
+        wait(rest[1:] if any_ else rest, any_)
+    elif cmd == "done":
+        finish(rest)
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
