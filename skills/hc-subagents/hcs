@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""hcs: run beads as visible hc subagents.
+"""hcs: run beads as visible hc subagents, one Herdr tab per bead.
 
-  hcs launch [--cwd DIR] [--agent claude|opencode] BEAD...
-                                   one subagent per bead, named after it, own Herdr tab
-                                   (default agent: claude; opencode uses the model
-                                   set in ~/.config/opencode/opencode.jsonc)
-  hcs wait [--any] BEAD...         block until all (or the first) post a new
-                                   'REPORT: done — ...' line or have their tab closed;
-                                   one line each: bead, hc status, bead status, report
-  hcs done BEAD...                 kill and remove their terminals
+  hcs launch [--cwd DIR] [--agent claude|opencode] BEAD...   start one tab each
+  hcs wait BEAD...   block until each posts 'REPORT: done — ...' or its tab closes
+  hcs done BEAD...   kill and remove their terminals
 
 Children ask the user in their tab when stuck; they write REPORT: only when done.
 """
+import argparse
 import json
 import os
 import re
@@ -273,35 +269,32 @@ def finish(beads):
         print(f"{b}: " + ("removed" if "removed" in r else f"rm: {err_text(r)}"))
 
 
+def parse_args(argv):
+    ap = argparse.ArgumentParser(prog="hcs", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("launch", help="start one subagent per bead, named after it, own tab")
+    p.add_argument("--cwd", default=os.getcwd(), type=os.path.abspath,
+                   help="working directory for the children")
+    p.add_argument("--agent", default="claude", choices=list(TEMPLATES),
+                   help="child agent (opencode: model set in opencode.jsonc)")
+    p.add_argument("beads", nargs="+", help="bead ids, duplicates dropped")
+    p = sub.add_parser("wait", help="wait beads serially; one output line each")
+    p.add_argument("beads", nargs="+", help="beads to wait for, in order")
+    p = sub.add_parser("done", help="kill and remove each bead's terminal")
+    p.add_argument("beads", nargs="+", help="beads to finish")
+    return ap.parse_args(argv)
+
+
 def main(argv):
-    if len(argv) < 2 or argv[1] in ("-h", "--help"):
-        print(__doc__.strip())
-        return 0
-    cmd, rest = argv[1], argv[2:]
-    if not [a for a in rest if not a.startswith("-")]:
-        print(f"hcs {cmd}: give at least one bead id", file=sys.stderr)
-        return 2
-    if cmd == "launch":
-        cwd, agent = os.getcwd(), "claude"
-        while rest[:1] in (["--cwd"], ["--agent"]) and len(rest) > 1:
-            if rest[0] == "--cwd":
-                cwd = os.path.abspath(rest[1])
-            else:
-                agent = rest[1]
-            rest = rest[2:]
-        if agent not in TEMPLATES:
-            print(f"hcs launch: unknown agent {agent!r} (one of: {', '.join(TEMPLATES)})",
-                  file=sys.stderr)
-            return 2
-        launch(rest, cwd, agent)
-    elif cmd == "wait":
-        any_ = rest[:1] == ["--any"]
-        wait(rest[1:] if any_ else rest, any_)
-    elif cmd == "done":
-        finish(rest)
+    a = parse_args(argv[1:])
+    beads = list(dict.fromkeys(a.beads))
+    if a.cmd == "launch":
+        launch(beads, a.cwd, a.agent)
+    elif a.cmd == "wait":
+        wait(beads, False)
     else:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+        finish(beads)
     return 0
 
 
