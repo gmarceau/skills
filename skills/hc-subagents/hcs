@@ -23,7 +23,7 @@ READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
 POLL = 5  # seconds between checks while the child sits idle without a report
-STATE_DIR = os.path.expanduser("~/.cache/hcs")  # last report returned, per bead
+STATE_DIR = os.path.expanduser("~/.cache/hcs")  # reports returned so far, per bead
 
 
 def hc(*args):
@@ -122,13 +122,25 @@ def launch(beads, cwd, agent):
         else:
             print(f"{b}: started {r.get('address')}")
         if "error" not in r:
-            save_state(b, r.get("address"), None, agent)
+            save_state(b, r.get("address"), 0, agent)
 
 
 # Only 'REPORT: done — <summary>' at line start (after Claude's ⏺ or opencode's ┃).
 # The template's own example line, with its '<one-line summary>' placeholder, doesn't match.
 REPORT_RE = re.compile(
     r"^[\s⏺●•│┃▌>*-]*(REPORT:\s*done\s+[—–-]{1,2}\s+(?!<one-line summary>)\S.*)$")
+
+
+def parse_reports(text):
+    """REPORT: done lines in one hc read, oldest first. The template's example
+    line ('<one-line summary>') doesn't match."""
+    return [m.group(1).strip() for m in map(REPORT_RE.match, text.splitlines()) if m]
+
+
+def unseen_reports(reps, seen_count):
+    """The ones not returned yet: reports persist on the screen, oldest first,
+    so the first seen_count ones at this terminal address are already returned."""
+    return reps[seen_count:]
 
 
 def status(x):
@@ -139,6 +151,24 @@ def status(x):
 
 def err_text(r):
     return r["error"]["message"]
+
+
+def classify(r, t, rep):
+    """('closed'|'report'|'error', detail) for wait_one to act on, or None to
+    keep waiting. Pure: r/t are hc wait/get JSON, rep the newest unseen report."""
+    for x in (r, t):
+        if "error" in x:
+            if x["error"]["kind"] == "not_found":
+                return "closed", None
+            return "error", err_text(x)
+    st = t.get("state")
+    if st == "live":
+        if rep:
+            return "report", rep
+        return ("closed", None) if r.get("reason") == "exit" else None
+    if st == "finished":
+        return "closed", rep
+    return "error", f"unknown terminal state: {st!r}"
 
 
 def state_path(b):
@@ -153,51 +183,41 @@ def load_state(b):
         return {}
 
 
-def save_state(b, address, report, agent=None):
+def save_state(b, address, count, agent=None):
     os.makedirs(STATE_DIR, exist_ok=True)
     agent = agent or load_state(b).get("agent")
     with open(state_path(b), "w") as f:
-        json.dump({"address": address, "report": report, "agent": agent}, f)
+        json.dump({"address": address, "count": count, "agent": agent}, f)
 
 
 def reports(b):
-    """The child's real REPORT: lines on its screen, oldest first.
-    The protocol's example line ('<one-line summary>') doesn't match."""
-    return [m.group(1).strip() for m in map(REPORT_RE.match, hc_read(b, 2000).splitlines()) if m]
-
-
-def new_report(b, address):
-    """The last real report after the one hcs last returned for this terminal."""
-    reps = reports(b)
-    st = load_state(b)
-    seen = st.get("report") if st.get("address") == address else None
-    if seen in reps:
-        reps = reps[len(reps) - reps[::-1].index(seen):]
-    return reps[-1] if reps else None
+    """The child's real REPORT: lines on its screen, oldest first."""
+    return parse_reports(hc_read(b, 2000))
 
 
 def wait_one(b):
     """Block until b posts a new 'REPORT: done' line, its tab closes, or hc errors.
     Anything else (asking the user, idle, other text) keeps waiting; a permission
     dialog gets one note on stderr. Returns (kind, detail)."""
+    st = load_state(b)
+    agent = st.get("agent")
+    if agent not in TEMPLATES:  # missing or unknown: default timing, say so once
+        print(f"{b}: no known agent in its state", file=sys.stderr)
+    check_in = CHECK_IN_BLIND if agent in READY else CHECK_IN
     blocked = False
-    check_in = CHECK_IN_BLIND if load_state(b).get("agent") in READY else CHECK_IN
     while True:
         t0 = time.monotonic()
         r = hc("wait", b, "--timeout", str(check_in))
         t = hc("get", b)
-        for x in (r, t):
-            if "error" in x:
-                if x["error"]["kind"] == "not_found":
-                    return "closed", None
-                return "error", err_text(x)
-        rep = new_report(b, t.get("address"))
-        if t.get("state") != "live" or r.get("reason") == "exit":
-            return "closed", rep
-        if rep:
-            save_state(b, t.get("address"), rep)
-            return "report", rep
-        if (status(r) or status(t)) == "blocked":
+        if "error" in r or "error" in t:  # a gone tab has no screen left to read
+            return classify(r, t, None)
+        address = t.get("address")
+        seen = st.get("count", 0) if st.get("address") == address else 0
+        unseen = unseen_reports(reports(b), seen)
+        kind = classify(r, t, unseen[-1] if unseen else None)
+        if kind:
+            return kind
+        if "blocked" in (status(r), status(t)):
             if not blocked:
                 print(f"{b}: blocked (a dialog in its tab awaits the user); still waiting",
                       file=sys.stderr, flush=True)
@@ -216,10 +236,15 @@ def wait(beads):
         if kind == "error":
             print(f"{b}: hc error: {detail}")
         elif kind == "closed":
+            if detail:  # returning this report now: mark it seen, like the live path
+                st = load_state(b)
+                save_state(b, st.get("address"), st.get("count", 0) + 1)
             print(f"{b}: tab closed" + (f" | {detail}" if detail else ""))
         else:
             t = hc("get", b)
-            save_state(b, t.get("address"), detail)
+            st = load_state(b)
+            seen = st.get("count", 0) if st.get("address") == t.get("address") else 0
+            save_state(b, t.get("address"), seen + 1)
             print(f"{b}: {status(t) or 'idle'} | {detail}")
 
 
