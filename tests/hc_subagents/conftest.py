@@ -2,8 +2,8 @@
 
 The script has no ``.py`` suffix, so it can't be imported the normal way;
 ``SourceFileLoader`` executes it as a fresh module per test instead. An
-autouse fixture then points the module's ``STATE_DIR`` and ``$HOME`` at
-temporary directories, so tests never read or write the real ``~/.cache/hcs``.
+autouse fixture then points ``$HOME`` at a temporary directory, so tests never
+touch the real ``~/.config`` (Herdr view, hc templates).
 """
 
 import importlib.util
@@ -33,7 +33,6 @@ def hcs():
 
 
 @pytest.fixture(autouse=True)
-def isolated_state(hcs, monkeypatch, tmp_path):
-    """Isolate hcs from real state: STATE_DIR and $HOME both live under tmp_path."""
-    monkeypatch.setattr(hcs, "STATE_DIR", tmp_path)
+def isolated_home(monkeypatch, tmp_path):
+    """Isolate hcs from the real home: $HOME is tmp_path."""
     monkeypatch.setenv("HOME", str(tmp_path))

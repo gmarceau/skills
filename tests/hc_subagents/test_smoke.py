@@ -14,7 +14,11 @@ def test_report_re_exists(hcs):
     assert isinstance(hcs.REPORT_RE, re.Pattern)
 
 
-def test_state_is_isolated(hcs, tmp_path):
-    """STATE_DIR is patched to the test's tmp dir and HOME to a tmp home."""
-    assert hcs.STATE_DIR == tmp_path
+def test_home_is_isolated(tmp_path):
+    """HOME is patched to the test's tmp dir."""
     assert os.environ["HOME"] == str(tmp_path)
+
+
+def test_no_state_dir(hcs):
+    """hcs keeps no state of its own: the tab (name, template, labels) is it."""
+    assert not hasattr(hcs, "STATE_DIR")

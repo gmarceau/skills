@@ -51,12 +51,13 @@ something `hcs` doesn't cover.
   `<one-line summary>` placeholder, doesn't match, and neither does a stray
   `REPORT: stuck` or `REPORT: question`. Stuck children are the user's to
   handle, in the tab. Whether a report is new is counted, not matched by
-  text: `~/.cache/hcs/<bead>.json` holds how many of the screen's reports
-  `hcs wait` has returned at that terminal address, plus the agent (which
-  picks the check-in); it is reset by `hcs launch` and removed by `hcs done`.
-  So a child that finished before the wait began still returns, an old report
-  doesn't satisfy a wait after `hc send`, and a tab that changed address
-  starts its count over. A finished or missing terminal returns
+  text: the tab's `hcs.seen` label (`hc label`) holds how many of the
+  screen's reports `hcs wait` has returned. hcs keeps no files: the tab is
+  found by its name (the bead), its `hc get` template picks the check-in,
+  and the label lives and dies with the terminal, so a relaunched tab starts
+  at 0. So a child that finished before the wait began still returns, and an
+  old report doesn't satisfy a wait after `hc send`. A finished or missing
+  terminal returns
   `tab closed`: `hc wait` returns at once with
   `reason: exit` on a killed terminal and `not_found` on a removed one, so no
   extra polling is needed. For a plain program (no turns) a report is noticed

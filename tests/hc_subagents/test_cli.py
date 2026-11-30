@@ -2,15 +2,13 @@
 
 Scope: ``main``/argparse dispatch plus the ``launch``, ``deliver``, ``wait``
 and ``finish`` branches. The ``hcs`` fixture loads a fresh module per test and
-the autouse fixture points STATE_DIR and HOME at tmp_path. Tests never spawn
+the autouse fixture points HOME at tmp_path. Tests never spawn
 the real ``hc`` binary: they monkeypatch module attributes (hcs.hc,
 hcs.hc_read, hcs.deliver, hcs.ensure_template, hcs.space, hcs.wait_one) with
 recording stubs. hc error JSON always has the shape
 ``{'error': {'kind': ..., 'message': ...}}``; argparse errors exit with code 2.
 """
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -35,13 +33,6 @@ class FakeHC:
         if self._fifo is not None:
             return self._fifo.pop(0)
         return self._by_cmd.get(args[0], {})
-
-
-def state_file(hcs, tmp_path, bead, agent="claude"):
-    """Create hcs's on-disk state file for bead and return its path."""
-    path = Path(hcs.state_path(bead))
-    path.write_text(json.dumps({"address": "a0", "count": 1, "agent": agent}))
-    return path
 
 
 def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
@@ -149,28 +140,29 @@ def test_main_done_calls_finish(hcs, monkeypatch):
 # ---------------------------------- launch ----------------------------------
 
 
-def test_launch_hc_error_prints_failed_and_keeps_no_state(hcs, monkeypatch, capsys, tmp_path):
-    """A hc run error reports 'launch failed' and leaves no state behind."""
+def test_launch_hc_error_prints_failed(hcs, monkeypatch, capsys, tmp_path):
+    """A hc run error reports 'launch failed'; no files are written anywhere."""
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"error": {"kind": "unknown", "message": "herdr says no"}}])
     assert run.out == "bd-1: launch failed: herdr says no\n"
     assert run.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
                              "subagent", "bd-1")]
     assert run.templates == ["subagent"]
-    assert not (tmp_path / "bd-1.json").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_launch_claude_sent_prints_started_and_saves_state(hcs, monkeypatch, capsys, tmp_path):
-    """A sent message means plain 'started'; the agent is stored in state."""
+def test_launch_claude_sent_prints_started(hcs, monkeypatch, capsys, tmp_path):
+    """A sent message means plain 'started', with hc run the only hc call and
+    no state kept on disk (the tab's name and template are its state)."""
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"address": "a1", "first_message": {"sent": True}}])
     assert run.out == "bd-1: started a1\n"
     assert run.delivered == []
-    assert json.loads(Path(hcs.state_path("bd-1")).read_text()) == \
-        {"address": "a1", "count": 0, "agent": "claude"}
+    assert len(run.hc.calls) == 1
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_launch_claude_not_sent_prints_reason_without_delivering(hcs, monkeypatch, capsys, tmp_path):
+def test_launch_claude_not_sent_prints_reason_without_delivering(hcs, monkeypatch, capsys):
     """claude is never delivered to; the first_message reason is shown as-is."""
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"address": "a1",
@@ -178,31 +170,25 @@ def test_launch_claude_not_sent_prints_reason_without_delivering(hcs, monkeypatc
     assert run.out == ("bd-1: started a1 but task NOT sent (denied); "
                        "check `hc read bd-1` before resending\n")
     assert run.delivered == []
-    assert json.loads(Path(hcs.state_path("bd-1")).read_text()) == \
-        {"address": "a1", "count": 0, "agent": "claude"}
 
 
-def test_launch_opencode_delivered_prints_task_sent(hcs, monkeypatch, capsys, tmp_path):
+def test_launch_opencode_delivered_prints_task_sent(hcs, monkeypatch, capsys):
     """opencode delivers once the prompt shows; success prints 'task sent'."""
     run = run_launch(hcs, monkeypatch, capsys, agent="opencode",
                      replies=[{"address": "a2", "first_message": {"sent": False}}])
     assert run.out == "bd-1: started a2 (opencode), task sent\n"
     assert run.delivered == [("bd-1", "opencode")]
     assert run.templates == ["subagent-opencode"]
-    assert json.loads(Path(hcs.state_path("bd-1")).read_text()) == \
-        {"address": "a2", "count": 0, "agent": "opencode"}
 
 
-def test_launch_opencode_undelivered_prints_not_sent(hcs, monkeypatch, capsys, tmp_path):
-    """A failed deliver still says 'started ... NOT sent (reason)' and saves
-    that agent's state (the tab exists; only the task went missing)."""
+def test_launch_opencode_undelivered_prints_not_sent(hcs, monkeypatch, capsys):
+    """A failed deliver still says 'started ... NOT sent (reason)' (the tab
+    exists; only the task went missing)."""
     run = run_launch(hcs, monkeypatch, capsys, agent="opencode",
                      replies=[{"address": "a2", "first_message": {"sent": False}}],
                      deliver_result="its prompt never showed (exited)")
     assert run.out == ("bd-1: started a2 but task NOT sent (its prompt never showed (exited)); "
                        "check `hc read bd-1` before resending\n")
-    assert json.loads(Path(hcs.state_path("bd-1")).read_text()) == \
-        {"address": "a2", "count": 0, "agent": "opencode"}
 
 
 def test_launch_space_args_toggle_labels(hcs, monkeypatch, capsys):
@@ -303,11 +289,10 @@ def test_wait_processes_beads_serially_in_order(hcs, monkeypatch, capsys):
     (None, "no such tab", "bd-1: rm: no such tab"),
     ("the tab is dead", "no such tab", "bd-1: kill: the tab is dead; rm: no such tab"),
 ], ids=["clean", "kill-error", "rm-error", "both-errors"])
-def test_finish_reports_kill_and_rm_errors(hcs, monkeypatch, capsys, tmp_path,
+def test_finish_reports_kill_and_rm_errors(hcs, monkeypatch, capsys,
                                            kill_err, rm_err, expected):
-    """finish reports kill/rm errors, joined with '; ', and drops the state
-    file even when commands fail."""
-    sf = state_file(hcs, tmp_path, "bd-1")
+    """finish runs kill then rm even when kill fails, and reports their
+    errors joined with '; '."""
     replies = {}
     if kill_err:
         replies["kill"] = {"error": {"kind": "runtime", "message": kill_err}}
@@ -318,12 +303,12 @@ def test_finish_reports_kill_and_rm_errors(hcs, monkeypatch, capsys, tmp_path,
     hcs.finish(["bd-1"])
     assert capsys.readouterr().out == expected + "\n"
     assert fake_hc.calls == [("kill", "bd-1"), ("rm", "bd-1")]
-    assert not sf.exists()
 
 
-def test_finish_without_state_file_still_removes(hcs, monkeypatch, capsys):
-    """A missing state file is swallowed (OSError) and finish still succeeds."""
+def test_finish_handles_each_bead(hcs, monkeypatch, capsys):
+    """One kill+rm pair and one line per bead, in order."""
     fake_hc = FakeHC({"kill": {}, "rm": {}})
     monkeypatch.setattr(hcs, "hc", fake_hc)
     hcs.finish(["bd-2", "bd-3"])
     assert capsys.readouterr().out == "bd-2: removed\nbd-3: removed\n"
+    assert fake_hc.calls == [("kill", "bd-2"), ("rm", "bd-2"), ("kill", "bd-3"), ("rm", "bd-3")]

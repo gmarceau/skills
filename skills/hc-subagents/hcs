@@ -25,7 +25,7 @@ READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
 POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn)
-STATE_DIR = os.path.expanduser("~/.cache/hcs")  # per-bead JSON: address, report count, agent
+SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 
 
 def hc(*args):
@@ -104,7 +104,7 @@ def deliver(b, agent):
 
 def launch(beads, cwd, agent):
     """One tab per bead via hc run, one printed line each (started, launch
-    failed, or started with the task unsent); state saved per started tab."""
+    failed, or started with the task unsent)."""
     template = TEMPLATES[agent]
     ensure_template(template)
     sp = space()
@@ -128,8 +128,6 @@ def launch(beads, cwd, agent):
                   f"check `hc read {b}` before resending")
         else:
             print(f"{b}: started {r.get('address')}")
-        if "error" not in r:
-            save_state(b, r.get("address"), 0, agent)
 
 
 # Only 'REPORT: done — <summary>' at line start, behind indent or bullet chars
@@ -146,7 +144,7 @@ def parse_reports(text):
 
 def unseen_reports(reps, seen_count):
     """The ones not returned yet: reports persist on the screen, oldest first,
-    so the first seen_count ones at this terminal address are already returned."""
+    so the first seen_count ones are already returned."""
     return reps[seen_count:]
 
 
@@ -179,23 +177,16 @@ def classify(r, t, rep):
     return "error", f"unknown terminal state: {st!r}"
 
 
-def state_path(b):
-    return os.path.join(STATE_DIR, f"{b}.json")
+def blind(t):
+    """Whether hc get's JSON t is a tab of a READY agent (by its template),
+    whose turn ends hc never reports."""
+    return t.get("template") in {TEMPLATES[a] for a in READY}
 
 
-def load_state(b):
-    try:
-        with open(state_path(b)) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-def save_state(b, address, count, agent=None):
-    os.makedirs(STATE_DIR, exist_ok=True)
-    agent = agent or load_state(b).get("agent")
-    with open(state_path(b), "w") as f:
-        json.dump({"address": address, "count": count, "agent": agent}, f)
+def seen(t):
+    """How many of the tab's reports were returned already: its SEEN label,
+    which lives and dies with the terminal (a relaunched tab starts at 0)."""
+    return int((t.get("labels") or {}).get(SEEN, 0))
 
 
 def reports(b):
@@ -209,11 +200,7 @@ def wait_one(b):
     ('error', message) on an hc error. Anything else (a question to the user,
     an idle turn) keeps it waiting; a permission dialog gets one note on
     stderr; a lost screen read raises."""
-    st = load_state(b)
-    agent = st.get("agent")
-    if agent not in TEMPLATES:  # missing or unknown: default timing, say so once
-        print(f"{b}: no known agent in its state", file=sys.stderr)
-    check_in = CHECK_IN_BLIND if agent in READY else CHECK_IN
+    check_in = CHECK_IN_BLIND if blind(hc("get", b)) else CHECK_IN
     blocked = False
     while True:
         t0 = time.monotonic()
@@ -221,14 +208,15 @@ def wait_one(b):
         t = hc("get", b)
         if "error" in r or "error" in t:  # a gone tab has no screen left to read
             return classify(r, t, None)
-        address = t.get("address")
-        seen = st.get("count", 0) if st.get("address") == address else 0
         reps = reports(b)
-        unseen = unseen_reports(reps, seen)
+        unseen = unseen_reports(reps, seen(t))
         kind = classify(r, t, unseen[-1] if unseen else None)
         if kind:
             if kind[1]:  # returning a report: everything on screen is now seen
-                save_state(b, address, len(reps), agent)
+                m = hc("label", b, f"{SEEN}={len(reps)}")
+                if "error" in m:  # the report still goes out; a later wait repeats it
+                    print(f"{b}: couldn't mark its reports seen: {err_text(m)}",
+                          file=sys.stderr)
             return kind
         if "blocked" in (status(r), status(t)):
             if not blocked:
@@ -258,15 +246,11 @@ def wait(beads):
 
 
 def finish(beads):
-    """hc kill + hc rm each bead's tab, delete its state file; print one line
-    per bead: the errors, or 'removed'."""
+    """hc kill + hc rm each bead's tab; print one line per bead: the errors,
+    or 'removed'."""
     for b in beads:
         errs = [f"{cmd}: {err_text(r)}" for cmd in ("kill", "rm")
                 if "error" in (r := hc(cmd, b))]
-        try:
-            os.remove(state_path(b))
-        except OSError:
-            pass
         print(f"{b}: " + ("; ".join(errs) if errs else "removed"))
 
 

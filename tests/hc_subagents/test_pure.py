@@ -5,7 +5,7 @@ table tests. wait_one runs against a scripted fake hc: every call pops one
 (subcommand, response) pair, and popping from an empty script raises — so a
 runaway loop fails the test instead of hanging it. Screen content comes from a
 fake hcs.reports, and hcs.time is frozen (sleeps are recorded, never slept).
-Fixtures (fresh hcs module per test, isolated STATE_DIR/$HOME) are in conftest.
+Fixtures (fresh hcs module per test, isolated $HOME) are in conftest.
 """
 
 from pathlib import Path
@@ -140,11 +140,11 @@ def test_parse_reports_ignores_placeholder_and_noise(hcs):
     assert hcs.parse_reports("REPORT: done — <one-line summary>\nnothing yet") == []
 
 
-def test_pure_functions_never_touch_state(hcs, monkeypatch, tmp_path):
-    """parse_reports/unseen_reports are pure: no state access, no files left."""
-    def boom(bead):
-        raise AssertionError(f"state touched for {bead!r}")
-    monkeypatch.setattr(hcs, "state_path", boom)
+def test_pure_functions_never_call_hc(hcs, monkeypatch, tmp_path):
+    """parse_reports/unseen_reports are pure: no hc calls, no files left."""
+    def boom(*args):
+        raise AssertionError(f"hc called with {args!r}")
+    monkeypatch.setattr(hcs, "hc", boom)
     reps = hcs.parse_reports(f"{REPORT_LINE}\nnoise\nREPORT: done — second")
     assert hcs.unseen_reports(reps, 1) == ["REPORT: done — second"]
     assert list(tmp_path.iterdir()) == []
@@ -225,59 +225,89 @@ def test_classify_decides(hcs, label, r, t, rep, expected):
     assert hcs.classify(r, t, rep) == expected
 
 
+# -- blind / seen ------------------------------------------------------------
+
+@pytest.mark.parametrize("t,expected", [
+    pytest.param({"template": "subagent-opencode"}, True, id="opencode"),
+    pytest.param({"template": "subagent"}, False, id="claude"),
+    pytest.param({"template": None}, False, id="no-template"),
+    pytest.param({}, False, id="error-or-missing"),
+])
+def test_blind_follows_template(hcs, t, expected):
+    """Only tabs from a READY agent's template get the faster check-in."""
+    assert hcs.blind(t) is expected
+
+
+@pytest.mark.parametrize("t,expected", [
+    pytest.param({"labels": {"hcs.seen": "3"}}, 3, id="label"),
+    pytest.param({"labels": {"herdr.tab": "x"}}, 0, id="other-labels"),
+    pytest.param({"labels": None}, 0, id="null-labels"),
+    pytest.param({}, 0, id="no-labels"),
+])
+def test_seen_reads_label(hcs, t, expected):
+    """hc returns label values as strings; no label means nothing seen."""
+    assert hcs.seen(t) == expected
+
+
 # -- wait_one ---------------------------------------------------------------
 
-@pytest.mark.parametrize("agent", ["claude", "opencode"])
-def test_wait_one_returns_newest_report_and_saves_state(hcs, monkeypatch, agent):
-    """A new report on a live tab: the newest unseen one is returned, the state
-    count moves to len(screen), and the wait timeout follows the agent."""
-    hcs.save_state("sk-w.1", "A1", 0, agent)
-    fake = FakeHc(wait_get({}, {"address": "A1", "state": "live"}))
+def tab(state="live", seen=None, template="subagent", **extra):
+    """hc get's JSON for a hcs tab: its state, template and hcs.seen label."""
+    labels = {} if seen is None else {"hcs.seen": str(seen)}
+    return {"state": state, "template": template, "labels": labels, **extra}
+
+
+def first_get(t=None):
+    """wait_one's opening hc get (for the check-in timing)."""
+    return [("get", tab() if t is None else t)]
+
+
+@pytest.mark.parametrize("template", ["subagent", "subagent-opencode"])
+def test_wait_one_returns_newest_report_and_labels_it_seen(hcs, monkeypatch, template):
+    """A new report on a live tab: the newest unseen one is returned, the tab's
+    hcs.seen label moves to len(screen), and the timeout follows the template."""
+    fake = FakeHc(first_get(tab(template=template))
+                  + wait_get({}, tab(template=template)) + [("label", {})])
     reader = FakeReports([["REPORT: done — fixed the flake"]])
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, reader, sleeps)
     assert hcs.wait_one("sk-w.1") == ("report", "REPORT: done — fixed the flake")
-    timeout = hcs.CHECK_IN_BLIND if agent in hcs.READY else hcs.CHECK_IN
-    assert fake.calls == [("wait", "sk-w.1", "--timeout", str(timeout)), ("get", "sk-w.1")]
+    timeout = hcs.CHECK_IN_BLIND if template == "subagent-opencode" else hcs.CHECK_IN
+    assert fake.calls == [("get", "sk-w.1"), ("wait", "sk-w.1", "--timeout", str(timeout)),
+                          ("get", "sk-w.1"), ("label", "sk-w.1", "hcs.seen=1")]
     assert reader.calls == ["sk-w.1"]
-    assert hcs.load_state("sk-w.1") == {"address": "A1", "count": 1, "agent": agent}
 
 
-def test_wait_one_closed_path_saves_state(hcs, monkeypatch):
-    """A finished tab with reports on screen: newest unseen report comes back
-    attached to 'closed', and the state count is saved (closed path saves too)."""
-    hcs.save_state("sk-w.2", "A1", 0, "claude")
+def test_wait_one_closed_path_labels_seen(hcs, monkeypatch):
+    """A finished tab with reports on screen: the newest unseen report comes
+    back attached to 'closed', and it is labelled seen too."""
     screen = ["REPORT: done — one", "REPORT: done — two", "REPORT: done — three"]
-    fake = FakeHc(wait_get({"reason": "exit"}, {"address": "A1", "state": "finished"}))
-    reader = FakeReports([screen])
+    fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab("finished"))
+                  + [("label", {})])
     sleeps = []
-    stub_loop(monkeypatch, hcs, fake, reader, sleeps)
+    stub_loop(monkeypatch, hcs, fake, FakeReports([screen]), sleeps)
     assert hcs.wait_one("sk-w.2") == ("closed", "REPORT: done — three")
-    assert hcs.load_state("sk-w.2") == {"address": "A1", "count": 3, "agent": "claude"}
+    assert fake.calls[-1] == ("label", "sk-w.2", "hcs.seen=3")
     assert sleeps == []  # decided on the first poll, no idle pass
 
 
-def test_wait_one_closed_without_report_leaves_state_alone(hcs, monkeypatch):
-    """A finished tab with nothing unseen: 'closed' with no detail, and the
-    saved count is untouched (nothing was returned)."""
-    hcs.save_state("sk-w.3", "A1", 2, "claude")
-    fake = FakeHc(wait_get({"reason": "exit"}, {"address": "A1", "state": "finished"}))
-    reader = FakeReports([[]])
-    sleeps = []
-    stub_loop(monkeypatch, hcs, fake, reader, sleeps)
+def test_wait_one_closed_without_report_leaves_label_alone(hcs, monkeypatch):
+    """A finished tab with nothing unseen: 'closed' with no detail, no label
+    call (the script has none, so one would raise)."""
+    fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab("finished", seen=2)))
+    stub_loop(monkeypatch, hcs, fake,
+              FakeReports([["REPORT: done — a", "REPORT: done — b"]]), [])
     assert hcs.wait_one("sk-w.3") == ("closed", None)
-    assert hcs.load_state("sk-w.3") == {"address": "A1", "count": 2, "agent": "claude"}
 
 
 def test_wait_one_blocked_notice_printed_once(hcs, monkeypatch, capsys):
     """While a dialog sits in the tab, one stderr notice — detected from either
     status source but never repeated — then the report still gets returned."""
-    hcs.save_state("sk-w.4", "A1", 0, "claude")
-    blocked = {"address": "A1", "state": "live",
-               "status": {"app": "herdr", "state": "blocked"}}
-    fake = FakeHc(wait_get({}, blocked)  # blocked in hc get's status
+    blocked = tab(status={"app": "herdr", "state": "blocked"})
+    fake = FakeHc(first_get()
+                  + wait_get({}, blocked)  # blocked in hc get's status
                   + wait_get({"status": "blocked"}, blocked)  # and in hc wait's
-                  + wait_get({}, {"address": "A1", "state": "live"}))
+                  + wait_get({}, tab()) + [("label", {})])
     reader = FakeReports([[], [], ["REPORT: done — unstuck"]])
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, reader, sleeps)
@@ -287,39 +317,27 @@ def test_wait_one_blocked_notice_printed_once(hcs, monkeypatch, capsys):
     assert sleeps == [hcs.POLL, hcs.POLL]  # two idle waits recorded, none real
 
 
-def test_wait_one_does_not_re_return_returned_reports(hcs, monkeypatch):
-    """Two unseen reports: the newest is returned once and the state count
-    becomes len(screen); a following wait over the same screen keeps waiting
-    instead of returning them again (until the tab closes it)."""
-    hcs.save_state("sk-w.5", "A1", 0, "claude")
-    screen = ["REPORT: done — one", "REPORT: done — two"]
-    stub_loop(monkeypatch, hcs,
-              FakeHc(wait_get({}, {"address": "A1", "state": "live"})),
-              FakeReports([screen]), [])
-    assert hcs.wait_one("sk-w.5") == ("report", "REPORT: done — two")
-    assert hcs.load_state("sk-w.5")["count"] == 2  # len(reports on screen)
-
-    fake = FakeHc(wait_get({}, {"address": "A1", "state": "live"})
-                  + wait_get({"reason": "exit"}, {"address": "A1", "state": "live"}))
+def test_wait_one_skips_reports_labelled_seen(hcs, monkeypatch):
+    """With hcs.seen=2 and the same two reports on screen, wait_one keeps
+    waiting instead of returning them again, then returns the third."""
+    two = ["REPORT: done — one", "REPORT: done — two"]
+    fake = FakeHc(first_get() + wait_get({}, tab(seen=2)) + wait_get({}, tab(seen=2))
+                  + [("label", {})])
     sleeps = []
-    stub_loop(monkeypatch, hcs, fake, FakeReports([screen, screen]), sleeps)
-    assert hcs.wait_one("sk-w.5") == ("closed", None)
-    st = hcs.load_state("sk-w.5")
-    assert st["count"] == 2  # still len(screen): nothing re-returned, nothing re-saved
-    assert sleeps == [hcs.POLL]  # the second wait really idled once first
+    stub_loop(monkeypatch, hcs, fake, FakeReports([two, two + ["REPORT: done — three"]]),
+              sleeps)
+    assert hcs.wait_one("sk-w.5") == ("report", "REPORT: done — three")
+    assert fake.calls[-1] == ("label", "sk-w.5", "hcs.seen=3")
+    assert sleeps == [hcs.POLL]  # it really idled once first
 
 
-def test_wait_one_resets_seen_count_on_address_change(hcs, monkeypatch):
-    """A moved/reattached terminal restarts from zero: reports already returned
-    at the old address are unseen again. Exactly one wait+get is scripted, so a
-    missing reset would keep polling and exhaust the fake."""
-    hcs.save_state("sk-w.6", "OLD", 2, "claude")
-    fake = FakeHc(wait_get({}, {"address": "NEW", "state": "live"}))
-    reader = FakeReports([["REPORT: done — one", "REPORT: done — two"]])
-    sleeps = []
-    stub_loop(monkeypatch, hcs, fake, reader, sleeps)
-    assert hcs.wait_one("sk-w.6") == ("report", "REPORT: done — two")
-    assert hcs.load_state("sk-w.6") == {"address": "NEW", "count": 2, "agent": "claude"}
+def test_wait_one_label_error_still_returns_report(hcs, monkeypatch, capsys):
+    """If hc label fails, the report still goes out, with a stderr note."""
+    fake = FakeHc(first_get() + wait_get({}, tab())
+                  + [("label", {"error": {"kind": "runtime", "message": "nope"}})])
+    stub_loop(monkeypatch, hcs, fake, FakeReports([["REPORT: done — x"]]), [])
+    assert hcs.wait_one("sk-w.6") == ("report", "REPORT: done — x")
+    assert "sk-w.6: couldn't mark its reports seen: nope" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("script,expected", [
@@ -330,26 +348,21 @@ def test_wait_one_resets_seen_count_on_address_change(hcs, monkeypatch):
                  ("error", "terminal vanished"), id="get-other-error"),
 ])
 def test_wait_one_short_circuits_before_reading_the_screen(hcs, monkeypatch, script, expected):
-    """An hc error on wait/get decides at once; the screen is never read, and
-    the saved state is left alone."""
-    hcs.save_state("sk-w.7", "A1", 0, "claude")
+    """An hc error on wait/get decides at once; the screen is never read and
+    nothing is labelled."""
     reader = FakeReports([])  # any screen read here would exhaust it and explode
-    sleeps = []
-    stub_loop(monkeypatch, hcs, FakeHc(script), reader, sleeps)
+    stub_loop(monkeypatch, hcs, FakeHc(first_get() + script), reader, [])
     assert hcs.wait_one("sk-w.7") == expected
     assert reader.calls == []
-    assert hcs.load_state("sk-w.7") == {"address": "A1", "count": 0, "agent": "claude"}
 
 
-def test_wait_one_warns_about_state_without_agent(hcs, monkeypatch, capsys):
-    """State without a known agent (old or foreign hcs): one stderr warning and
-    default timing, then it still waits normally."""
-    hcs.save_state("sk-w.8", "A1", 0)
-    fake = FakeHc(wait_get({}, {"address": "A1", "state": "live"}))
-    reader = FakeReports([["REPORT: done — latecomer"]])
-    sleeps = []
-    stub_loop(monkeypatch, hcs, fake, reader, sleeps)
-    assert hcs.wait_one("sk-w.8") == ("report", "REPORT: done — latecomer")
-    assert "no known agent in its state" in capsys.readouterr().err
-    assert fake.calls[0] == ("wait", "sk-w.8", "--timeout", str(hcs.CHECK_IN))
-    assert hcs.load_state("sk-w.8") == {"address": "A1", "count": 1, "agent": None}
+def test_wait_one_gone_tab_uses_default_timing(hcs, monkeypatch):
+    """An opening hc get error (no such tab) just means default timing; the
+    loop's own wait/get then reports the tab closed."""
+    gone = {"error": {"kind": "not_found", "message": "no terminal"}}
+    fake = FakeHc(first_get(gone) + wait_get(gone, gone))
+    stub_loop(monkeypatch, hcs, fake, FakeReports([]), [])
+    assert hcs.wait_one("sk-w.8") == ("closed", None)
+    assert fake.calls[1] == ("wait", "sk-w.8", "--timeout", str(hcs.CHECK_IN))
+
+
