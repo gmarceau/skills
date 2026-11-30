@@ -75,13 +75,14 @@ def template_body(name):
 
 
 def ensure_template(name):
-    """Link <name>.md (beside this script) into hc's templates folder."""
+    """Link <name>.md (beside this script) into hc's templates folder, repointing
+    stale links from older checkouts."""
     dest = os.path.expanduser(f"~/.config/herdr-core/templates/{name}.md")
-    if os.path.exists(dest):
-        return
     src = template_src(name)
+    if os.path.realpath(dest) == src:
+        return
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    if os.path.lexists(dest):  # dangling link from a moved skill
+    if os.path.lexists(dest):
         os.remove(dest)
     os.symlink(src, dest)
 
@@ -250,13 +251,13 @@ def wait(beads):
 
 def finish(beads):
     for b in beads:
-        hc("kill", b)
-        r = hc("rm", b)
+        errs = [f"{cmd}: {err_text(r)}" for cmd in ("kill", "rm")
+                if "error" in (r := hc(cmd, b))]
         try:
             os.remove(state_path(b))
         except OSError:
             pass
-        print(f"{b}: " + ("removed" if "removed" in r else f"rm: {err_text(r)}"))
+        print(f"{b}: " + ("; ".join(errs) if errs else "removed"))
 
 
 def parse_args(argv):
