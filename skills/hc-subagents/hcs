@@ -13,7 +13,6 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 
 # agent -> hc template (a .md file beside this script)
@@ -209,53 +208,19 @@ def wait_one(b):
             time.sleep(POLL)
 
 
-def bead_info(b, cwd):
-    out = subprocess.run(["bd", "show", b, "--json"], capture_output=True, text=True, cwd=cwd)
-    try:
-        d = json.loads(out.stdout)
-        return d[0] if isinstance(d, list) else d
-    except (json.JSONDecodeError, IndexError):
-        return {}
-
-
-def summary(b, res):
-    kind, detail = res
-    if kind == "error":
-        return f"{b}: hc error: {detail}"
-    t = hc("get", b)
-    cwd = t.get("cwd") if "error" not in t else None
-    d = bead_info(b, cwd or os.getcwd())
-    parts = [f"{b}: " + ("tab closed" if kind == "closed" else status(t) or "idle"),
-             f"bead={d.get('status', '?')}"]
-    if detail:
-        parts.append(detail)
-    if d.get("close_reason"):
-        parts.append(f"reason: {d['close_reason']}")
-    if d.get("notes"):
-        parts.append(f"notes: {d['notes'].strip().splitlines()[-1]}")
-    return " | ".join(parts)
-
-
-def wait(beads, any_):
-    results = {}
-    done = threading.Condition()
-
-    def run(b):
-        r = wait_one(b)
-        with done:
-            results[b] = r
-            done.notify()
-
+def wait(beads):
+    """Wait for the beads one at a time, in order; one printout per bead.
+    Reports persist on the child's screen, so a later wait still finds them."""
     for b in beads:
-        threading.Thread(target=run, args=(b,), daemon=True).start()
-    with done:
-        done.wait_for(lambda: len(results) >= (1 if any_ else len(beads)))
-        finished = dict(results)
-    for b in beads:
-        if b in finished:
-            print(summary(b, finished[b]))
+        kind, detail = wait_one(b)
+        if kind == "error":
+            print(f"{b}: hc error: {detail}")
+        elif kind == "closed":
+            print(f"{b}: tab closed" + (f" | {detail}" if detail else ""))
         else:
-            print(f"{b}: still working")
+            t = hc("get", b)
+            save_state(b, t.get("address"), detail)
+            print(f"{b}: {status(t) or 'idle'} | {detail}")
 
 
 def finish(beads):
@@ -292,7 +257,7 @@ def main(argv):
     if a.cmd == "launch":
         launch(beads, a.cwd, a.agent)
     elif a.cmd == "wait":
-        wait(beads, False)
+        wait(beads)
     else:
         finish(beads)
     return 0
