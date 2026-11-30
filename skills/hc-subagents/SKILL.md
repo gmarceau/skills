@@ -30,23 +30,25 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
    `subagent` (or `subagent-opencode`) template: claim the bead and do it. When
    stuck or with a question, it asks the user in its tab and keeps going. When
    done, it closes the bead and ends with a `REPORT: done — …` line.
-3. **Wait:** `hcs wait [--any] <bead>...`. Run it in the **foreground**, with a
-   long shell-tool timeout (`timeout: 1800000`). It prints one line per child,
-   for example:
-   `<bead>: idle | bead=closed | REPORT: done — … | reason: …`.
-   It returns only when the child posts a new `REPORT: done` line, its tab is
-   closed (`<bead>: tab closed | bead=…`), or hc errors. Everything else
-   (questions to the user, idle turns) keeps it waiting; a permission dialog
-   prints one `blocked` note on stderr and keeps waiting. You never handle a
-   stuck child: the user answers it in its tab, or closes the tab if it gives
-   up. Confirm the line against the bead.
+3. **Wait:** `hcs wait <bead>...`. Run it in the **foreground**, with a
+   long shell-tool timeout (`timeout: 1800000`). It waits the beads serially,
+   in the order given, printing one line per child —
+   `<bead>: <hc status|idle> | <report>` on a new `REPORT: done` line,
+   `<bead>: tab closed[ | <report>]` when the tab closed, or
+   `<bead>: hc error: <message>` on hc trouble.
+   Everything else (questions to the user, idle turns) keeps it waiting; a
+   permission dialog prints one `blocked` note on stderr and keeps waiting.
+   You never handle a stuck child: the user answers it in its tab, or closes
+   the tab if it gives up. The report carries no bead fields: confirm the
+   line against the bead with `bd show`.
 4. **Close:** `hcs done <bead>...` (this kills the terminal and removes it).
    Leave a tab open only if the user asks.
 
 ## Steering
 
-- `hc send <bead> '<text>'`, then `hcs wait <bead>`. This waits for the turn
-  your send started.
+- `hc send <bead> '<text>'`, then `hcs wait <bead>`: that returns on the
+  child's next `REPORT: done` line, not when the turn ends. To wait for just
+  the turn your send started, run `hc wait <bead>` yourself.
 - If the task changes, update the bead, then
   `hc send <bead> 'bead <id> was updated; re-read it'`.
 - To stop the current turn: `hc interrupt <bead>`.

@@ -22,7 +22,7 @@ something `hcs` doesn't cover.
   2026). If hc reports the first message unsent, `hcs launch` waits for
   opencode's `Ask anything` prompt and sends the body plus the bead id itself.
 - `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `wait`, `read`,
-  `get`, `kill` and `rm`, plus `bd show`. It isn't called `sa`, because that
+  `get`, `kill` and `rm`. It isn't called `sa`, because that
   name would shadow `/usr/sbin/sa`.
 
 ## Why it is done this way
@@ -46,16 +46,18 @@ something `hcs` doesn't cover.
   and waits in one call.
 - **`hcs wait` waits for a report, not a turn end.** It loops `hc wait
   --timeout 60` plus `hc get`, and reads the screen after each for a real
-  `REPORT: done — …` line (at line start, after Claude's `⏺`, opencode's `┃`
-  and indent). The protocol's own example line, with its `<one-line summary>`
-  placeholder, doesn't match, and neither does a stray `REPORT: stuck` or
-  `REPORT: question`. Stuck children are the user's to handle, in the tab.
-  A report counts only if it comes after the last one `hcs wait` returned for
-  that terminal,
-  kept in `~/.cache/hcs/<bead>.json` (reset by `hcs launch`, removed by
-  `hcs done`), so a child that finished before the wait began still returns,
-  and an old report doesn't satisfy a wait after `hc send`. A finished or
-  missing terminal returns `tab closed`: `hc wait` returns at once with
+  `REPORT: done — …` line (at line start, behind an indent or bullet, e.g.
+  Claude's `⏺` or opencode's `┃`). The protocol's own example line, with its
+  `<one-line summary>` placeholder, doesn't match, and neither does a stray
+  `REPORT: stuck` or `REPORT: question`. Stuck children are the user's to
+  handle, in the tab. Whether a report is new is counted, not matched by
+  text: `~/.cache/hcs/<bead>.json` holds how many of the screen's reports
+  `hcs wait` has returned at that terminal address, plus the agent (which
+  picks the check-in); it is reset by `hcs launch` and removed by `hcs done`.
+  So a child that finished before the wait began still returns, an old report
+  doesn't satisfy a wait after `hc send`, and a tab that changed address
+  starts its count over. A finished or missing terminal returns
+  `tab closed`: `hc wait` returns at once with
   `reason: exit` on a killed terminal and `not_found` on a removed one, so no
   extra polling is needed. For a plain program (no turns) a report is noticed
   at the next 60 s check-in (10 s for an opencode child).

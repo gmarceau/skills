@@ -2,7 +2,8 @@
 """hcs: run beads as visible hc subagents, one Herdr tab per bead.
 
   hcs launch [--cwd DIR] [--agent claude|opencode] BEAD...   start one tab each
-  hcs wait BEAD...   block until each posts 'REPORT: done — ...' or its tab closes
+  hcs wait BEAD...   block on each bead in turn until it posts a new
+                     'REPORT: done — ...' or its tab closes
   hcs done BEAD...   kill and remove their terminals
 
 Children ask the user in their tab when stuck; they write REPORT: only when done.
@@ -17,13 +18,14 @@ import time
 
 # agent -> hc template (a .md file beside this script)
 TEMPLATES = {"claude": "subagent", "opencode": "subagent-opencode"}
-# Agents hc can't read the status of: hc run doesn't deliver the task, so hcs
-# sends it once this text is on screen, and hcs wait polls the screen faster.
+# agent -> ready-prompt text; agents hc can't deliver a first message to:
+# hc run doesn't send their task, so hcs sends it itself once the text shows,
+# and hcs wait polls their screen faster (hc never reports their turn ends)
 READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
-POLL = 5  # seconds between checks while the child sits idle without a report
-STATE_DIR = os.path.expanduser("~/.cache/hcs")  # reports returned so far, per bead
+POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn)
+STATE_DIR = os.path.expanduser("~/.cache/hcs")  # per-bead JSON: address, report count, agent
 
 
 def hc(*args):
@@ -57,6 +59,7 @@ def hc_read(b, lines):
 
 
 def space():
+    """The active Herdr space id, for labelling the tabs; None if unreadable."""
     try:
         with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
             return json.load(f)["active"]
@@ -88,7 +91,8 @@ def ensure_template(name):
 
 
 def deliver(b, agent):
-    """Send the protocol and the bead id ourselves, once the agent's prompt shows."""
+    """Send the protocol and the bead id ourselves, once the agent's prompt shows;
+    returns an error string, or None on success."""
     w = hc("wait", b, "--output", READY[agent], "--timeout", "60")
     if "error" in w or w.get("reason") == "exit":
         return f"its prompt never showed ({err_text(w) if 'error' in w else 'exited'})"
@@ -99,6 +103,8 @@ def deliver(b, agent):
 
 
 def launch(beads, cwd, agent):
+    """One tab per bead via hc run, one printed line each (started, launch
+    failed, or started with the task unsent); state saved per started tab."""
     template = TEMPLATES[agent]
     ensure_template(template)
     sp = space()
@@ -126,15 +132,15 @@ def launch(beads, cwd, agent):
             save_state(b, r.get("address"), 0, agent)
 
 
-# Only 'REPORT: done — <summary>' at line start (after Claude's ⏺ or opencode's ┃).
-# The template's own example line, with its '<one-line summary>' placeholder, doesn't match.
+# Only 'REPORT: done — <summary>' at line start, behind indent or bullet chars
+# (Claude's ⏺, opencode's ┃). The template's example line, with its
+# '<one-line summary>' placeholder, doesn't match.
 REPORT_RE = re.compile(
     r"^[\s⏺●•│┃▌>*-]*(REPORT:\s*done\s+[—–-]{1,2}\s+(?!<one-line summary>)\S.*)$")
 
 
 def parse_reports(text):
-    """REPORT: done lines in one hc read, oldest first. The template's example
-    line ('<one-line summary>') doesn't match."""
+    """REPORT: done lines in one hc read, oldest first."""
     return [m.group(1).strip() for m in map(REPORT_RE.match, text.splitlines()) if m]
 
 
@@ -156,7 +162,8 @@ def err_text(r):
 
 def classify(r, t, rep):
     """('closed'|'report'|'error', detail) for wait_one to act on, or None to
-    keep waiting. Pure: r/t are hc wait/get JSON, rep the newest unseen report."""
+    keep waiting (detail: the report, if any, else the error message). Pure:
+    r/t are hc wait/get JSON, rep the newest unseen report."""
     for x in (r, t):
         if "error" in x:
             if x["error"]["kind"] == "not_found":
@@ -197,9 +204,11 @@ def reports(b):
 
 
 def wait_one(b):
-    """Block until b posts a new 'REPORT: done' line, its tab closes, or hc errors.
-    Anything else (asking the user, idle, other text) keeps waiting; a permission
-    dialog gets one note on stderr. Returns (kind, detail)."""
+    """Wait for one bead, returning ('report', text) on a new 'REPORT: done'
+    line, ('closed', report-or-None) when its tab closes or is gone, or
+    ('error', message) on an hc error. Anything else (a question to the user,
+    an idle turn) keeps it waiting; a permission dialog gets one note on
+    stderr; a lost screen read raises."""
     st = load_state(b)
     agent = st.get("agent")
     if agent not in TEMPLATES:  # missing or unknown: default timing, say so once
@@ -233,8 +242,11 @@ def wait_one(b):
 
 
 def wait(beads):
-    """Wait for the beads one at a time, in order; one printout per bead.
-    Reports persist on the child's screen, so a later wait still finds them."""
+    """Wait for the beads one at a time, in order, one line each:
+    '<bead>: <hc status|idle> | <report>' on a report, '<bead>: tab
+    closed[ | <report>]' on a closed or gone tab, '<bead>: hc error:
+    <message>' on an hc error. Reports persist on the child's screen, so a
+    later wait still finds them."""
     for b in beads:
         kind, detail = wait_one(b)
         if kind == "error":
@@ -246,6 +258,8 @@ def wait(beads):
 
 
 def finish(beads):
+    """hc kill + hc rm each bead's tab, delete its state file; print one line
+    per bead: the errors, or 'removed'."""
     for b in beads:
         errs = [f"{cmd}: {err_text(r)}" for cmd in ("kill", "rm")
                 if "error" in (r := hc(cmd, b))]
