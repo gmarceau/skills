@@ -46,9 +46,26 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 
 ## Steering
 
-- `hc send <bead> '<text>'`, then `hcs wait <bead>`: that returns on the
-  child's next `REPORT: done` line, not when the turn ends. To wait for just
-  the turn your send started, run `hc wait <bead>` yourself.
+To send a child more work, its tab must still be open, either mid-task or
+after its report but before `hcs done`. Send the follow-up, then wait as
+usual:
+
+```sh
+hc send <bead> 'Follow-up from the orchestrator: <what to do>. Then end your
+message with a new line: REPORT: done — <summary>'
+hcs wait <bead>
+```
+
+- **Always ask for a new REPORT line.** A child writes `REPORT: done` only when
+  its bead is finished. After its first report, the bead is already closed, so
+  without that request it never writes another one and `hcs wait` blocks.
+- `hcs wait` returns only on a report it hasn't returned before. It counts the
+  reports already returned in the tab's `hcs.seen` label, so the old report
+  still on screen doesn't count. It returns on the child's next `REPORT: done`
+  line, not when the turn ends. To wait for just the turn your send started,
+  run `hc wait <bead>` yourself.
+- Several children at once: send each its follow-up first, then a single
+  `hcs wait <bead>...` collects them in order.
 - If the task changes, update the bead, then
   `hc send <bead> 'bead <id> was updated; re-read it'`.
 - To stop the current turn: `hc interrupt <bead>`.
