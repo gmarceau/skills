@@ -10,6 +10,11 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
 - **mypy --strict** on `src` and `tests`; ship `py.typed`.
 - **plumbum**: paths are `local.path` / `LocalPath`; run commands with `local["cmd"]`; CLIs with `plumbum.cli`.
 - **pydash** imported as `py_` (`merge`, `group_by`, `flatten`, ...).
+- **functional style** (gentle suggestion): when appropriate, data can be
+      frozen dataclasses or frozen pydantic models, collections can be
+      `tuple` / `frozenset` / `Mapping`, with updates via `replace`
+      (`dataclasses.replace` / `copy.replace`). For large collections updated
+      often, `immutables.Map` (persistent HAMT, typed) beats copying.
 - **pydantic** v2 parses payloads; raise a domain error on `ValidationError`; enable the `pydantic.mypy` plugin.
 - **config layering**: `config/default.yml` (committed) + gitignored
       `config/local.yml` overlaid per key via `ChainMap(local, default)`; CLI
