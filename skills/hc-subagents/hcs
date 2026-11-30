@@ -147,10 +147,8 @@ def classify(r, t, rep):
                 return "closed", None
             return "error", err_text(x)
     st = t.get("state")
-    if st == "live":
-        if rep:
-            return "report", rep
-        return ("closed", None) if r.get("reason") == "exit" else None
+    if st == "live":  # whatever hc wait's reason (even 'exit'): only hc get closes
+        return ("report", rep) if rep else None
     if st == "finished":
         return "closed", rep
     return "error", f"unknown terminal state: {st!r}"

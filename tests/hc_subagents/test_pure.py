@@ -205,8 +205,9 @@ CLASSIFY_CASES = [
      "REPORT: done — shipped it", ("report", "REPORT: done — shipped it")),
     ("live-exit-with-report", {"reason": "exit"}, {"state": "live"},
      "REPORT: done — late report", ("report", "REPORT: done — late report")),
-    ("live-exit-no-report", {"reason": "exit"}, {"state": "live"},
-     None, ("closed", None)),
+    # sk-05d: hc wait can say 'exit' right after launch while the tab is live
+    ("live-exit-no-report-keeps-waiting", {"reason": "exit"}, {"state": "live"},
+     None, None),
     ("live-idle", {}, {"state": "live"}, None, None),
     ("blocked-in-wait-status", {"status": "blocked"}, {"state": "live"}, None, None),
     ("blocked-in-get-status", {}, {"state": "live", "status": {"app": "h", "state": "blocked"}},
@@ -329,6 +330,18 @@ def test_wait_one_skips_reports_labelled_seen(hcs, monkeypatch):
     assert hcs.wait_one("sk-w.5") == ("report", "REPORT: done — three")
     assert fake.calls[-1] == ("label", "sk-w.5", "hcs.seen=3")
     assert sleeps == [hcs.POLL]  # it really idled once first
+
+
+def test_wait_one_live_exit_keeps_waiting(hcs, monkeypatch):
+    """sk-05d: hc wait saying 'exit' while hc get says live is not a closed
+    tab; wait_one idles and returns the child's later report."""
+    fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab())
+                  + wait_get({}, tab()) + [("label", {})])
+    sleeps = []
+    stub_loop(monkeypatch, hcs, fake, FakeReports([[], ["REPORT: done — still here"]]),
+              sleeps)
+    assert hcs.wait_one("sk-w.9") == ("report", "REPORT: done — still here")
+    assert sleeps == [hcs.POLL]
 
 
 def test_wait_one_label_error_crashes(hcs, monkeypatch):

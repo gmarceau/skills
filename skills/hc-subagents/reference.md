@@ -56,11 +56,11 @@ something `hcs` doesn't cover.
   found by its name (the bead), its `hc get` template picks the check-in,
   and the label lives and dies with the terminal, so a relaunched tab starts
   at 0. So a child that finished before the wait began still returns, and an
-  old report doesn't satisfy a wait after `hc send`. A finished or missing
-  terminal returns
-  `tab closed`: `hc wait` returns at once with
-  `reason: exit` on a killed terminal and `not_found` on a removed one, so no
-  extra polling is needed. For a plain program (no turns) a report is noticed
+  old report doesn't satisfy a wait after `hc send`. Only `hc get` decides
+  `tab closed`: state `finished`, or `not_found` once removed. `hc wait`'s
+  `reason: exit` alone doesn't close a tab, because it can show up for a
+  live child right after launch. A killed tab still returns promptly,
+  because `hc wait` comes back at once and `hc get` then says `finished`. For a plain program (no turns) a report is noticed
   at the next 60 s check-in (10 s for an opencode child).
 
 ## Raw hc, when `hcs` doesn't fit
