@@ -63,6 +63,28 @@ something `hcs` doesn't cover.
   because `hc wait` comes back at once and `hc get` then says `finished`. For a plain program (no turns) a report is noticed
   at the next 60 s check-in (10 s for an opencode child).
 
+## Machines (`--on`)
+
+`hcs launch --on <machine>` runs the children on another hc machine, such as a
+herdr-smolvm VM. Checked against hc 0.1.22 and a live VM:
+
+- **The machine's own core resolves templates.** A template that exists only
+  on the host fails there with `spawn_failed`. So `launch --on` copies the
+  template with `hc file write --on <machine> .config/herdr-core/templates/<name>.md`
+  (a path relative to the machine's home) on every launch, overwriting.
+  Nothing is linked on the host for it.
+- **Bare names don't resolve.** `hc get <bead>` says `not_found` for a bead
+  that runs on a machine; `hc get <machine>/<bead>` works, as do `wait`,
+  `read`, `label`, `kill` and `rm`. So `hcs wait` and `hcs done` take the same
+  `--on` and use that address, and print it too (`<machine>/<bead>: …`).
+- **Paths.** `--cwd` is looked up on the machine. herdr-smolvm mounts the
+  folder at the same path as the host, so `hcs`'s default (the host's current
+  directory) works.
+- **The child's agent must be logged in inside the VM.** A tab that shows
+  `Not logged in · Please run /login` is waiting for the user.
+- The `herdr.space` label comes from the host's Herdr view and is passed
+  as before; the machine adds its own `where` label.
+
 ## Raw hc, when `hcs` doesn't fit
 
 ```sh

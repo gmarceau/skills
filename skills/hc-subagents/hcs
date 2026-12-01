@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """hcs: run beads as visible hc subagents, one Herdr tab per bead.
 
-  hcs launch [--cwd DIR] [--agent claude|opencode] BEAD...   start one tab each
-  hcs wait BEAD...   block on each bead in turn until it posts a new
-                     'REPORT: done — ...' or its tab closes
-  hcs done BEAD...   kill and remove their terminals
+  hcs launch [--on MACHINE] [--cwd DIR] [--agent claude|opencode] BEAD...
+                     start one tab each
+  hcs wait [--on MACHINE] BEAD...   block on each bead in turn until it posts a
+                     new 'REPORT: done — ...' or its tab closes
+  hcs done [--on MACHINE] BEAD...   kill and remove their terminals
+
+--on runs the children on another hc machine (see `hc machine ls`), such as a
+herdr-smolvm VM. Give the same --on to launch, wait and done: hc finds a
+machine's terminals only as MACHINE/NAME, never by bare name.
 
 Children ask the user in their tab when stuck; they write REPORT: only when done.
 """
@@ -71,6 +76,24 @@ def ensure_template(name):
     os.symlink(src, dest)
 
 
+def push_template(name, on):
+    """Copy <name>.md onto machine `on`: its own core resolves templates, and
+    starts with none. Overwrites, so the machine never keeps a stale copy.
+    Crashes on failure, since a launch could not find the template anyway."""
+    with open(template_src(name)) as f:
+        text = f.read()
+    out = subprocess.run(
+        ["hc", "file", "write", "--on", on, f".config/herdr-core/templates/{name}.md", "--json"],
+        input=text, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"cannot copy template {name} to {on}: {out.stderr.strip()}")
+
+
+def address(b, on):
+    """How hc names bead b's terminal: the bare name, or MACHINE/name on a machine."""
+    return f"{on}/{b}" if on else b
+
+
 def deliver(b, agent):
     """Send the protocol and the bead id ourselves, once the agent's prompt shows;
     returns an error string, or None on success."""
@@ -83,28 +106,35 @@ def deliver(b, agent):
     return err_text(r) if "error" in r else None
 
 
-def launch(beads, cwd, agent):
+def launch(beads, cwd, agent, on=None):
     """One tab per bead via hc run, one printed line each (started, launch
-    failed, or started with the task unsent)."""
+    failed, or started with the task unsent). With `on`, the children run on
+    that hc machine: --cwd must be a path there (herdr-smolvm mounts a folder at
+    the same path), and the printed hints name the terminal MACHINE/bead."""
     template = TEMPLATES[agent]
-    ensure_template(template)
+    if on:
+        push_template(template, on)
+    else:
+        ensure_template(template)
     sp = space()
+    where = ["--on", on] if on else []
     for b in beads:
-        r = hc("run", "--bg", "--name", b, "--cwd", cwd, "--label", f"herdr.space={sp}",
+        t = address(b, on)
+        r = hc("run", "--bg", *where, "--name", b, "--cwd", cwd, "--label", f"herdr.space={sp}",
                "--label", f"herdr.tab=tab-{b}", template, b)
         fm = r.get("first_message") or {}
         if "error" in r:
             print(f"{b}: launch failed: {err_text(r)}")
         elif not fm.get("sent") and agent in READY:
-            e = deliver(b, agent)
+            e = deliver(t, agent)
             if e:
                 print(f"{b}: started {r.get('address')} but task NOT sent ({e}); "
-                      f"check `hc read {b}` before resending")
+                      f"check `hc read {t}` before resending")
             else:
                 print(f"{b}: started {r.get('address')} ({agent}), task sent")
         elif not fm.get("sent"):
             print(f"{b}: started {r.get('address')} but task NOT sent ({fm.get('reason')}); "
-                  f"check `hc read {b}` before resending")
+                  f"check `hc read {t}` before resending")
         else:
             print(f"{b}: started {r.get('address')}")
 
@@ -234,15 +264,19 @@ def parse_args(argv):
     ap = argparse.ArgumentParser(prog="hcs", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    on = "run the children on this hc machine (see `hc machine ls`)"
     p = sub.add_parser("launch", help="start one subagent per bead, named after it, own tab")
+    p.add_argument("--on", metavar="MACHINE", help=on)
     p.add_argument("--cwd", default=os.getcwd(), type=os.path.abspath,
-                   help="working directory for the children")
+                   help="working directory for the children (a path on the machine with --on)")
     p.add_argument("--agent", default="claude", choices=list(TEMPLATES),
                    help="child agent (opencode: model set in opencode.jsonc)")
     p.add_argument("beads", nargs="+", help="bead ids, duplicates dropped")
     p = sub.add_parser("wait", help="wait beads serially; one output line each")
+    p.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     p.add_argument("beads", nargs="+", help="beads to wait for, in order")
     p = sub.add_parser("done", help="kill and remove each bead's terminal")
+    p.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     p.add_argument("beads", nargs="+", help="beads to finish")
     return ap.parse_args(argv)
 
@@ -251,11 +285,11 @@ def main(argv):
     a = parse_args(argv[1:])
     beads = list(dict.fromkeys(a.beads))
     if a.cmd == "launch":
-        launch(beads, a.cwd, a.agent)
+        launch(beads, a.cwd, a.agent, a.on)
     elif a.cmd == "wait":
-        wait(beads)
+        wait([address(b, a.on) for b in beads])
     else:
-        finish(beads)
+        finish([address(b, a.on) for b in beads])
     return 0
 
 

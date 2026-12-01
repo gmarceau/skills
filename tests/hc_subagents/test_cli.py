@@ -36,28 +36,30 @@ class FakeHC:
 
 
 def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
-               cwd="/tmp/proj", space="s1", deliver_result=None):
+               cwd="/tmp/proj", space="s1", deliver_result=None, on=None):
     """Run hcs.launch with every hc touchpoint stubbed.
 
-    Returns (FakeHC, templates, delivered, out): hc's recorded calls, the
-    names passed to ensure_template, deliver's call args, and what launch
-    printed. space is the active Herdr space id; deliver_result defaults to
-    None (delivery always succeeded — irrelevant unless agent is opencode).
+    Returns (FakeHC, templates, pushed, delivered, out): hc's recorded calls,
+    the names passed to ensure_template, the (name, machine) pairs passed to
+    push_template, deliver's call args, and what launch printed. space is the
+    active Herdr space id; deliver_result defaults to None (delivery always
+    succeeded — irrelevant unless agent is opencode); on is launch's machine.
     """
     fake_hc = FakeHC(replies)
     monkeypatch.setattr(hcs, "hc", fake_hc)
-    templates, delivered = [], []
+    templates, pushed, delivered = [], [], []
 
     def fake_deliver(b, agent_):
         delivered.append((b, agent_))
         return deliver_result
 
     monkeypatch.setattr(hcs, "ensure_template", lambda name: templates.append(name))
+    monkeypatch.setattr(hcs, "push_template", lambda name, on_: pushed.append((name, on_)))
     monkeypatch.setattr(hcs, "space", lambda: space)
     monkeypatch.setattr(hcs, "deliver", fake_deliver)
-    hcs.launch(list(beads), cwd, agent)
-    return SimpleNamespace(hc=fake_hc, templates=templates, delivered=delivered,
-                           out=capsys.readouterr().out)
+    hcs.launch(list(beads), cwd, agent, on)
+    return SimpleNamespace(hc=fake_hc, templates=templates, pushed=pushed,
+                           delivered=delivered, out=capsys.readouterr().out)
 
 
 def run_deliver(hcs, monkeypatch, *, replies, screen, bead="bd-1", agent="opencode"):
@@ -116,9 +118,67 @@ def test_main_launch_routes_deduped_beads(hcs, monkeypatch):
     """main dedupes beads (first occurrence kept) before calling launch."""
     got = []
     monkeypatch.setattr(hcs, "launch",
-                        lambda beads, cwd, agent: got.append((list(beads), cwd, agent)))
+                        lambda beads, cwd, agent, on: got.append((list(beads), cwd, agent, on)))
     assert hcs.main(["hcs", "launch", "--cwd", "/tmp/x", "b2", "b1", "b2"]) == 0
-    assert got == [(["b2", "b1"], "/tmp/x", "claude")]
+    assert got == [(["b2", "b1"], "/tmp/x", "claude", None)]
+
+
+def test_main_launch_passes_machine(hcs, monkeypatch):
+    """--on reaches launch as its machine."""
+    got = []
+    monkeypatch.setattr(hcs, "launch",
+                        lambda beads, cwd, agent, on: got.append((list(beads), on)))
+    assert hcs.main(["hcs", "launch", "--on", "vm", "b1"]) == 0
+    assert got == [(["b1"], "vm")]
+
+
+def test_main_wait_and_done_address_beads_on_machine(hcs, monkeypatch):
+    """With --on, wait and done get MACHINE/bead addresses, deduped, in order:
+    hc finds a machine's terminals only by that form."""
+    waited, finished = [], []
+    monkeypatch.setattr(hcs, "wait", lambda beads: waited.append(list(beads)))
+    monkeypatch.setattr(hcs, "finish", lambda beads: finished.append(list(beads)))
+    assert hcs.main(["hcs", "wait", "--on", "vm", "b1", "b2", "b1"]) == 0
+    assert hcs.main(["hcs", "done", "--on", "vm", "b2"]) == 0
+    assert waited == [["vm/b1", "vm/b2"]]
+    assert finished == [["vm/b2"]]
+
+
+def test_address_is_bare_name_without_machine(hcs):
+    assert hcs.address("b1", None) == "b1"
+    assert hcs.address("b1", "vm") == "vm/b1"
+
+
+class FakeRun:
+    """Stand-in for subprocess.run that records its call and replies with a
+    fixed CompletedProcess-like object."""
+
+    def __init__(self, returncode=0, stderr=""):
+        self.calls = []
+        self._reply = SimpleNamespace(returncode=returncode, stdout="{}", stderr=stderr)
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self._reply
+
+
+def test_push_template_writes_file_on_machine(hcs, monkeypatch):
+    """The template's own text goes to the machine's templates folder, by a
+    path relative to its home, through hc file write's stdin."""
+    run = FakeRun()
+    monkeypatch.setattr(hcs.subprocess, "run", run)
+    hcs.push_template("subagent", "vm")
+    [(args, kwargs)] = run.calls
+    assert args == ["hc", "file", "write", "--on", "vm",
+                    ".config/herdr-core/templates/subagent.md", "--json"]
+    with open(hcs.template_src("subagent")) as f:
+        assert kwargs["input"] == f.read()
+
+
+def test_push_template_crashes_on_failure(hcs, monkeypatch):
+    monkeypatch.setattr(hcs.subprocess, "run", FakeRun(returncode=1, stderr="no machine"))
+    with pytest.raises(RuntimeError, match="no machine"):
+        hcs.push_template("subagent", "vm")
 
 
 def test_main_wait_calls_waiter_with_deduped_beads(hcs, monkeypatch):
@@ -199,6 +259,36 @@ def test_launch_labels_tab_with_space(hcs, monkeypatch, capsys):
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"address": "a1", "first_message": {"sent": True}}])
     assert run.hc.calls == [RUN_CALL]
+
+
+def test_launch_on_machine_pushes_template_and_runs_there(hcs, monkeypatch, capsys):
+    """--on copies the template to the machine (never links it locally) and
+    passes --on to hc run; the terminal is still named after the bead."""
+    run = run_launch(hcs, monkeypatch, capsys, agent="claude", on="vm",
+                     replies=[{"address": "vm/t3", "first_message": {"sent": True}}])
+    assert run.pushed == [("subagent", "vm")]
+    assert run.templates == []
+    assert run.hc.calls == [("run", "--bg", "--on", "vm", "--name", "bd-1", "--cwd", "/tmp/proj",
+                             "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1",
+                             "subagent", "bd-1")]
+    assert run.out == "bd-1: started vm/t3\n"
+
+
+def test_launch_without_machine_never_pushes(hcs, monkeypatch, capsys):
+    run = run_launch(hcs, monkeypatch, capsys, agent="claude",
+                     replies=[{"address": "a1", "first_message": {"sent": True}}])
+    assert run.pushed == []
+
+
+def test_launch_on_machine_addresses_follow_ups_by_machine(hcs, monkeypatch, capsys):
+    """deliver and the 'task NOT sent' hint name MACHINE/bead, which is the
+    only form hc resolves for a machine's terminals."""
+    run = run_launch(hcs, monkeypatch, capsys, agent="opencode", on="vm",
+                     replies=[{"address": "vm/t3", "first_message": {"sent": False}}],
+                     deliver_result="its prompt never showed (exited)")
+    assert run.delivered == [("vm/bd-1", "opencode")]
+    assert run.out == ("bd-1: started vm/t3 but task NOT sent (its prompt never showed "
+                       "(exited)); check `hc read vm/bd-1` before resending\n")
 
 
 def test_space_crashes_without_herdr_view(hcs):

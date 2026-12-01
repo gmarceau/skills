@@ -1,6 +1,6 @@
 ---
 name: hc-subagents
-description: Launch and steer interactive AI subagents through Herdr (`hc`) — one visible tab per bead, launched, collected and closed with the `hcs` helper. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or -p mode agents; assumes the user watches each subagent tab.
+description: Launch and steer interactive AI subagents through Herdr (`hc`) — one visible tab per bead, launched, collected and closed with the `hcs` helper. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or -p mode agents; assumes the user watches each subagent tab. If `hc machine ls` shows a VM (herdr-smolvm), subagents must run in it, never on the host.
 ---
 
 # Subagents run through Herdr's `hc` and the subagent utility `hcs`, one per bead
@@ -11,6 +11,38 @@ harness's native spawn tool). If something fails, or you need to do something
 `hcs` doesn't cover, read `reference.md`.
 
 If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hcs`.
+
+## A VM is up: subagents MUST run in it
+
+**Before launching anything, run `hc machine ls`.** A machine there is a VM that
+`bin/herdr-smolvm` booted and registered. A VM is up only because the user
+is working on something sensitive and wants agents confined to it. So when
+one is up for this project, every subagent runs in it, with `--on <machine>`
+on **all three** of `launch`, `wait` and `done` (hc finds a machine's
+terminals only as `<machine>/<bead>`, never by bare name). Never launch on the
+host instead:
+
+- **Not even when it is easier or a VM launch fails.** If the VM child can't
+  start or is stuck (for example claude shows `Not logged in`), tell the user
+  and stop; don't retry on the host.
+- **Which machine.** If there is one, use it. With several, use the one
+  named after the project folder (herdr-smolvm names a VM
+  `<folder>-<8 hex chars>`). If that doesn't settle it, ask the user.
+- **No machine listed** means no VM is up: launch as usual, without `--on`.
+
+```sh
+hcs launch --on <machine> [--cwd <repo>] <bead>...
+hcs wait   --on <machine> <bead>...
+hcs done   --on <machine> <bead>...
+```
+
+`--cwd` is a path in the VM; herdr-smolvm mounts the project at the same path
+as on the host, so the default (the current directory) is right, as long as it
+is inside the mounted project. The VM sees the project's beads, so the bead
+works the same. Raw `hc` calls on those children (`hc send`, `hc read`,
+`hc interrupt`) need the `<machine>/<bead>` address too.
+
+Everything below is the same with `--on <machine>` added.
 
 ## Happy path
 
@@ -23,14 +55,14 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 
    Use `bd create … --description` for a new bead, or `bd update <id>
    --description` for an existing one.
-2. **Launch:** `hcs launch [--cwd <repo>] [--agent opencode] <bead>...`. This
+2. **Launch:** `hcs launch [--on <machine>] [--cwd <repo>] [--agent opencode] <bead>...`. This
    starts one interactive Claude per bead (or opencode on
    `inco/glm-5.3-flash:fast` with `--agent opencode`). Each one is named after
    its bead, gets its own tab, and receives the protocol through the
    `subagent` (or `subagent-opencode`) template: claim the bead and do it. When
    stuck or with a question, it asks the user in its tab and keeps going. When
    done, it closes the bead and ends with a `REPORT: done — …` line.
-3. **Wait:** `hcs wait <bead>...`. Run it in the **foreground**, with a
+3. **Wait:** `hcs wait [--on <machine>] <bead>...`. Run it in the **foreground**, with a
    long shell-tool timeout (`timeout: 1800000`). It waits the beads serially,
    in the order given, printing one line per child —
    `<bead>: <hc status|idle> | <report>` on a new `REPORT: done` line,
@@ -41,7 +73,7 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
    You never handle a stuck child: the user answers it in its tab, or closes
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.
-4. **Close:** `hcs done <bead>...` (this kills the terminal and removes it).
+4. **Close:** `hcs done [--on <machine>] <bead>...` (this kills the terminal and removes it).
    Leave a tab open only if the user asks.
 
 ## Steering
@@ -52,7 +84,7 @@ usual:
 
 ```sh
 hc send <bead> 'Follow-up from the orchestrator: <what to do>. Then end your
-message with a new line: REPORT: done — <summary>'
+message with a new line: REPORT: done — <summary>'    # in a VM: <machine>/<bead>
 hcs wait <bead>
 ```
 
