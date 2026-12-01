@@ -15,6 +15,7 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
       `tuple` / `frozenset` / `Mapping`, with updates via `replace`
       (`dataclasses.replace` / `copy.replace`). For large collections updated
       often, `immutables.Map` (persistent HAMT, typed) beats copying.
+      For nested updates, use [triefocals](https://github.com/gmarceau/triefocals) (typed lenses).
 - **pydantic** v2 parses payloads; raise a domain error on `ValidationError`; enable the `pydantic.mypy` plugin.
 - **config layering**: [misty-config](https://github.com/gmarceau/misty-config-py)
       — its README documents the pattern and usage.
