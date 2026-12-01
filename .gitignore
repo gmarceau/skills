@@ -10,3 +10,5 @@
 .venv/
 # Python bytecode
 __pycache__/
+# bead hub for inside/outside VM sync
+.beads-hub.git/

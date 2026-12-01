@@ -36,14 +36,17 @@ SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 def hc(*args):
     """One hc JSON call: its JSON, or on failure hc's error JSON from stderr,
     {'error': {'kind': ..., 'message': ...}}. Non-JSON output crashes."""
-    out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True)
+    # --json goes right after the subcommand: after hc run's trailing task
+    # words it would become part of the task text.
+    command, *rest = args
+    out = subprocess.run(["hc", command, "--json", *rest], capture_output=True, text=True)
     return json.loads(out.stdout if out.returncode == 0 else out.stderr)
 
 
-def hc_read(b, lines):
+def hc_read(terminal, lines):
     """hc read as raw screen text; a failed read crashes, so it is never
     mistaken for 'no new report yet'."""
-    return subprocess.run(["hc", "read", "--lines", str(lines), b],
+    return subprocess.run(["hc", "read", "--lines", str(lines), terminal],
                           stdout=subprocess.PIPE, text=True, check=True).stdout
 
 
@@ -89,21 +92,47 @@ def push_template(name, on):
         raise RuntimeError(f"cannot copy template {name} to {on}: {out.stderr.strip()}")
 
 
-def address(b, on):
-    """How hc names bead b's terminal: the bare name, or MACHINE/name on a machine."""
-    return f"{on}/{b}" if on else b
+def address(bead, on):
+    """How hc names a bead's terminal: the bare name, or MACHINE/name on a machine."""
+    return f"{on}/{bead}" if on else bead
 
 
-def deliver(b, agent):
+def deliver(bead, terminal, agent):
     """Send the protocol and the bead id ourselves, once the agent's prompt shows;
     returns an error string, or None on success."""
-    w = hc("wait", b, "--output", READY[agent], "--timeout", "60")
-    if "error" in w or w.get("reason") == "exit":
-        return f"its prompt never showed ({err_text(w) if 'error' in w else 'exited'})"
-    if READY[agent] not in hc_read(b, 200):
+    ready = hc("wait", terminal, "--output", READY[agent], "--timeout", "60")
+    if "error" in ready or ready.get("reason") == "exit":
+        return f"its prompt never showed ({err_text(ready) if 'error' in ready else 'exited'})"
+    if READY[agent] not in hc_read(terminal, 200):
         return f"'{READY[agent]}' never showed"
-    r = hc("send", b, f"{template_body(TEMPLATES[agent])} {b}")
-    return err_text(r) if "error" in r else None
+    sent = hc("send", terminal, f"{template_body(TEMPLATES[agent])} {bead}")
+    return err_text(sent) if "error" in sent else None
+
+
+def start_bead(bead, template, agent, cwd, space_id, on):
+    """hc run one bead's tab; returns its one-line outcome: started, launch
+    failed, or started with the task unsent."""
+    terminal = address(bead, on)
+    machine_flags = ["--on", on] if on else []
+    run = hc("run", "--bg", *machine_flags, "--name", bead, "--cwd", cwd,
+             "--label", f"herdr.space={space_id}", "--label", f"herdr.tab=tab-{bead}",
+             template, bead)
+    if "error" in run:
+        return f"{bead}: launch failed: {err_text(run)}"
+
+    started = f"{bead}: started {run.get('address')}"
+    first_message = run.get("first_message") or {}
+    if first_message.get("sent"):
+        return started
+
+    if agent in READY:  # hc run didn't deliver the task: send it ourselves
+        unsent_reason = deliver(bead, terminal, agent)
+        if not unsent_reason:
+            return f"{started} ({agent}), task sent"
+    else:
+        unsent_reason = first_message.get("reason")
+    return (f"{started} but task NOT sent ({unsent_reason}); "
+            f"check `hc read {terminal}` before resending")
 
 
 def launch(beads, cwd, agent, on=None):
@@ -116,27 +145,9 @@ def launch(beads, cwd, agent, on=None):
         push_template(template, on)
     else:
         ensure_template(template)
-    sp = space()
-    where = ["--on", on] if on else []
-    for b in beads:
-        t = address(b, on)
-        r = hc("run", "--bg", *where, "--name", b, "--cwd", cwd, "--label", f"herdr.space={sp}",
-               "--label", f"herdr.tab=tab-{b}", template, b)
-        fm = r.get("first_message") or {}
-        if "error" in r:
-            print(f"{b}: launch failed: {err_text(r)}")
-        elif not fm.get("sent") and agent in READY:
-            e = deliver(t, agent)
-            if e:
-                print(f"{b}: started {r.get('address')} but task NOT sent ({e}); "
-                      f"check `hc read {t}` before resending")
-            else:
-                print(f"{b}: started {r.get('address')} ({agent}), task sent")
-        elif not fm.get("sent"):
-            print(f"{b}: started {r.get('address')} but task NOT sent ({fm.get('reason')}); "
-                  f"check `hc read {t}` before resending")
-        else:
-            print(f"{b}: started {r.get('address')}")
+    space_id = space()
+    for bead in beads:
+        print(start_bead(bead, template, agent, cwd, space_id, on))
 
 
 # Only 'REPORT: done — <summary>' at line start, behind indent or bullet chars
@@ -148,148 +159,151 @@ REPORT_RE = re.compile(
 
 def parse_reports(text):
     """REPORT: done lines in one hc read, oldest first."""
-    return [m.group(1).strip() for m in map(REPORT_RE.match, text.splitlines()) if m]
+    return [match.group(1).strip()
+            for match in map(REPORT_RE.match, text.splitlines()) if match]
 
 
-def unseen_reports(reps, seen_count):
+def unseen_reports(all_reports, seen_count):
     """The ones not returned yet: reports persist on the screen, oldest first,
     so the first seen_count ones are already returned."""
-    return reps[seen_count:]
+    return all_reports[seen_count:]
 
 
-def status(x):
+def status(hc_json):
     """hc's status: a string, or {'app': ..., 'state': ...} for some agents."""
-    st = x.get("status")
-    return st.get("state") if isinstance(st, dict) else st
+    raw_status = hc_json.get("status")
+    return raw_status.get("state") if isinstance(raw_status, dict) else raw_status
 
 
-def err_text(r):
-    return r["error"]["message"]
+def err_text(hc_json):
+    return hc_json["error"]["message"]
 
 
-def classify(r, t, rep):
+def classify(wait_json, get_json, report):
     """('closed'|'report'|'error', detail) for wait_one to act on, or None to
     keep waiting (detail: the report, if any, else the error message). Pure:
-    r/t are hc wait/get JSON, rep the newest unseen report."""
-    for x in (r, t):
-        if "error" in x:
-            if x["error"]["kind"] == "not_found":
+    wait_json/get_json are hc wait/get JSON, report the newest unseen report."""
+    for hc_json in (wait_json, get_json):
+        if "error" in hc_json:
+            if hc_json["error"]["kind"] == "not_found":
                 return "closed", None
-            return "error", err_text(x)
-    st = t.get("state")
-    if st == "live":  # whatever hc wait's reason (even 'exit'): only hc get closes
-        return ("report", rep) if rep else None
-    if st == "finished":
-        return "closed", rep
-    return "error", f"unknown terminal state: {st!r}"
+            return "error", err_text(hc_json)
+    state = get_json.get("state")
+    if state == "live":  # whatever hc wait's reason (even 'exit'): only hc get closes
+        return ("report", report) if report else None
+    if state == "finished":
+        return "closed", report
+    return "error", f"unknown terminal state: {state!r}"
 
 
-def blind(t):
-    """Whether hc get's JSON t is a tab of a READY agent (by its template),
+def blind(get_json):
+    """Whether hc get's JSON is a tab of a READY agent (by its template),
     whose turn ends hc never reports."""
-    return t.get("template") in {TEMPLATES[a] for a in READY}
+    return get_json.get("template") in {TEMPLATES[agent] for agent in READY}
 
 
-def seen(t):
+def seen(get_json):
     """How many of the tab's reports were returned already: its SEEN label,
     which lives and dies with the terminal (a relaunched tab starts at 0)."""
-    return int((t.get("labels") or {}).get(SEEN, 0))
+    return int((get_json.get("labels") or {}).get(SEEN, 0))
 
 
-def reports(b):
+def reports(terminal):
     """The child's real REPORT: lines on its screen, oldest first."""
-    return parse_reports(hc_read(b, 2000))
+    return parse_reports(hc_read(terminal, 2000))
 
 
-def wait_one(b):
-    """Wait for one bead, returning ('report', text) on a new 'REPORT: done'
-    line, ('closed', report-or-None) when its tab closes or is gone, or
-    ('error', message) on an hc error. Anything else (a question to the user,
-    an idle turn) keeps it waiting; a permission dialog gets one note on
-    stderr; a lost screen read or a failed hc label crashes."""
-    check_in = CHECK_IN_BLIND if blind(hc("get", b)) else CHECK_IN
-    blocked = False
+def wait_one(terminal):
+    """Wait for one bead's terminal, returning ('report', text) on a new
+    'REPORT: done' line, ('closed', report-or-None) when its tab closes or is
+    gone, or ('error', message) on an hc error. Anything else (a question to
+    the user, an idle turn) keeps it waiting; a permission dialog gets one note
+    on stderr; a lost screen read or a failed hc label crashes."""
+    check_in = CHECK_IN_BLIND if blind(hc("get", terminal)) else CHECK_IN
+    already_noted_blocked = False
     while True:
-        t0 = time.monotonic()
-        r = hc("wait", b, "--timeout", str(check_in))
-        t = hc("get", b)
-        if "error" in r or "error" in t:  # a gone tab has no screen left to read
-            return classify(r, t, None)
-        reps = reports(b)
-        unseen = unseen_reports(reps, seen(t))
-        kind = classify(r, t, unseen[-1] if unseen else None)
-        if kind:
-            if kind[1]:  # returning a report: everything on screen is now seen
-                m = hc("label", b, f"{SEEN}={len(reps)}")
-                if "error" in m:  # crash: unlabelled, a rerun returns the same report
-                    raise RuntimeError(m["error"])
-            return kind
-        if "blocked" in (status(r), status(t)):
-            if not blocked:
-                print(f"{b}: blocked (a dialog in its tab awaits the user); still waiting",
+        pass_start = time.monotonic()
+        wait_json = hc("wait", terminal, "--timeout", str(check_in))
+        get_json = hc("get", terminal)
+        if "error" in wait_json or "error" in get_json:  # a gone tab has no screen left to read
+            return classify(wait_json, get_json, None)
+        on_screen = reports(terminal)
+        unseen = unseen_reports(on_screen, seen(get_json))
+        outcome = classify(wait_json, get_json, unseen[-1] if unseen else None)
+        if outcome:
+            if outcome[1]:  # returning a report: everything on screen is now seen
+                labelled = hc("label", terminal, f"{SEEN}={len(on_screen)}")
+                if "error" in labelled:  # crash: unlabelled, a rerun returns the same report
+                    raise RuntimeError(labelled["error"])
+            return outcome
+        if "blocked" in (status(wait_json), status(get_json)):
+            if not already_noted_blocked:
+                print(f"{terminal}: blocked (a dialog in its tab awaits the user); still waiting",
                       file=sys.stderr, flush=True)
-            blocked = True
+            already_noted_blocked = True
         else:
-            blocked = False
-        if time.monotonic() - t0 < POLL:  # hc wait returns at once on an idle turn
+            already_noted_blocked = False
+        if time.monotonic() - pass_start < POLL:  # hc wait returns at once on an idle turn
             time.sleep(POLL)
 
 
-def wait(beads):
-    """Wait for the beads one at a time, in order, one line each:
+def wait(terminals):
+    """Wait for the beads' terminals one at a time, in order, one line each:
     '<bead>: <hc status|idle> | <report>' on a report, '<bead>: tab
     closed[ | <report>]' on a closed or gone tab, '<bead>: hc error:
     <message>' on an hc error. Reports persist on the child's screen, so a
     later wait still finds them."""
-    for b in beads:
-        kind, detail = wait_one(b)
+    for terminal in terminals:
+        kind, detail = wait_one(terminal)
         if kind == "error":
-            print(f"{b}: hc error: {detail}")
+            print(f"{terminal}: hc error: {detail}")
         elif kind == "closed":
-            print(f"{b}: tab closed" + (f" | {detail}" if detail else ""))
+            print(f"{terminal}: tab closed" + (f" | {detail}" if detail else ""))
         else:
-            print(f"{b}: {status(hc('get', b)) or 'idle'} | {detail}")
+            print(f"{terminal}: {status(hc('get', terminal)) or 'idle'} | {detail}")
 
 
-def finish(beads):
-    """hc kill + hc rm each bead's tab; print one line per bead: the errors,
+def finish(terminals):
+    """hc kill + hc rm each terminal; print one line per terminal: the errors,
     or 'removed'."""
-    for b in beads:
-        errs = [f"{cmd}: {err_text(r)}" for cmd in ("kill", "rm")
-                if "error" in (r := hc(cmd, b))]
-        print(f"{b}: " + ("; ".join(errs) if errs else "removed"))
+    for terminal in terminals:
+        errors = [f"{command}: {err_text(result)}" for command in ("kill", "rm")
+                  if "error" in (result := hc(command, terminal))]
+        print(f"{terminal}: " + ("; ".join(errors) if errors else "removed"))
 
 
 def parse_args(argv):
-    ap = argparse.ArgumentParser(prog="hcs", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    on = "run the children on this hc machine (see `hc machine ls`)"
-    p = sub.add_parser("launch", help="start one subagent per bead, named after it, own tab")
-    p.add_argument("--on", metavar="MACHINE", help=on)
-    p.add_argument("--cwd", default=os.getcwd(), type=os.path.abspath,
-                   help="working directory for the children (a path on the machine with --on)")
-    p.add_argument("--agent", default="claude", choices=list(TEMPLATES),
-                   help="child agent (opencode: model set in opencode.jsonc)")
-    p.add_argument("beads", nargs="+", help="bead ids, duplicates dropped")
-    p = sub.add_parser("wait", help="wait beads serially; one output line each")
-    p.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
-    p.add_argument("beads", nargs="+", help="beads to wait for, in order")
-    p = sub.add_parser("done", help="kill and remove each bead's terminal")
-    p.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
-    p.add_argument("beads", nargs="+", help="beads to finish")
-    return ap.parse_args(argv)
+    parser = argparse.ArgumentParser(prog="hcs", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest="cmd", required=True)
+    on_help = "run the children on this hc machine (see `hc machine ls`)"
+    launch_parser = subparsers.add_parser(
+        "launch", help="start one subagent per bead, named after it, own tab")
+    launch_parser.add_argument("--on", metavar="MACHINE", help=on_help)
+    launch_parser.add_argument(
+        "--cwd", default=os.getcwd(), type=os.path.abspath,
+        help="working directory for the children (a path on the machine with --on)")
+    launch_parser.add_argument("--agent", default="claude", choices=list(TEMPLATES),
+                               help="child agent (opencode: model set in opencode.jsonc)")
+    launch_parser.add_argument("beads", nargs="+", help="bead ids, duplicates dropped")
+    wait_parser = subparsers.add_parser("wait", help="wait beads serially; one output line each")
+    wait_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
+    wait_parser.add_argument("beads", nargs="+", help="beads to wait for, in order")
+    done_parser = subparsers.add_parser("done", help="kill and remove each bead's terminal")
+    done_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
+    done_parser.add_argument("beads", nargs="+", help="beads to finish")
+    return parser.parse_args(argv)
 
 
 def main(argv):
-    a = parse_args(argv[1:])
-    beads = list(dict.fromkeys(a.beads))
-    if a.cmd == "launch":
-        launch(beads, a.cwd, a.agent, a.on)
-    elif a.cmd == "wait":
-        wait([address(b, a.on) for b in beads])
+    args = parse_args(argv[1:])
+    beads = list(dict.fromkeys(args.beads))
+    if args.cmd == "launch":
+        launch(beads, args.cwd, args.agent, args.on)
+    elif args.cmd == "wait":
+        wait([address(bead, args.on) for bead in beads])
     else:
-        finish([address(b, a.on) for b in beads])
+        finish([address(bead, args.on) for bead in beads])
     return 0
 
 
