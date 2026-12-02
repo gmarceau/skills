@@ -1,6 +1,6 @@
 ---
 name: emacs-conventions
-description: How Guillaume's Emacs config (gmarceau/dotfiles, Emacs 31) is organized and edited — topic-file layout, Customize-owned custom.el, use-package add/remove discipline, xref/ag/fzf navigation, review/dev-tools. Use when reading, fixing, or extending any file under dotfiles/emacs/ or machine init.el.
+description: Emacs config code conventions and ECA chat conventions — emacsclient, markdown output (wide tables read badly). Use for files under dotfiles/emacs/
 ---
 
 # Emacs config conventions (gmarceau/dotfiles)
@@ -57,3 +57,13 @@ Nov 2026 modernization) and the dotfiles top-level `README.md`.
   "function unused" warnings in topic files.
 - Typescript/TSX and Python rely on the treesit modes — grammar pins live in
   `treesit-lsp.el`; flycheck has all current checkers (ruff, mypy, …).
+
+## Showing results to the user (ECA specifics)
+
+- `emacsclient` is available: when the user asks, or when it genuinely helps,
+  send changes to the user by opening them in Emacs. `emacsclient -n <path>`
+  pops a buffer (a full file, a diff file, a scratch of notes) — use it for
+  things a chat excerpt wouldn't carry well; without `-n` the call blocks
+  until the user closes the buffer.
+- In ECA the agent's output appears in markdown-mode which doesn't flow the
+  cells automatically. Flow them to avoid tables rendering super wide.
