@@ -112,8 +112,9 @@ message).
   should answer in its tab. `hcs wait` keeps waiting.
 - `tab closed`: the user closed the child's tab, or it exited or was removed.
   Read the bead status and notes on that line before relaunching. A bead with
-  no tab at all gets 30 s of grace (one `no tab yet` note on stderr) before
-  this line: the wait may have run before or beside its launch.
+  no tab at all gets 5 s of grace, re-checked every second (one `no tab yet`
+  note on stderr) before this line: the wait may have run before or beside
+  its launch.
 
 ## Planner inside herdr-core
 

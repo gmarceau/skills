@@ -30,9 +30,10 @@ READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
 POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn)
-GRACE = 30  # seconds a tab hc never found yet gets in wait, for a wait that
-            # ran before or beside its launch (a launched-before-wait typo'd
-            # name waits it out too, then reports closed)
+GRACE = 5  # seconds a tab hc never found yet gets in wait, for a wait that
+           # ran before or beside its launch (a launched-before-wait typo'd
+           # name waits it out too, then reports closed)
+GRACE_RETRY = 1  # seconds between the re-checks while that grace runs out
 SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 
 
@@ -257,9 +258,10 @@ def wait_one(terminal):
                 print(f"{terminal}: no tab yet (a launch may still be starting it); "
                       f"giving it {GRACE}s before calling it closed",
                       file=sys.stderr, flush=True)
-            elif time.monotonic() - first_not_found > GRACE:
+            elif time.monotonic() - first_not_found >= GRACE:
                 return "closed", None
-            # falls through to the idle-turn pacing below, then retries
+            time.sleep(GRACE_RETRY)  # short re-checks, not the idle poll
+            continue
         else:
             appeared = True
             on_screen = reports(terminal)

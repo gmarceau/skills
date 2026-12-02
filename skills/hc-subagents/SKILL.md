@@ -68,8 +68,8 @@ Everything below is the same with `--on <machine>` added.
    `<bead>: <hc status|idle> | <report>` on a new `REPORT: done` line,
    `<bead>: tab closed[ | <report>]` when the tab closed, or
    `<bead>: hc error: <message>` on hc trouble. A bead with no tab at all
-   gets 30 s of grace before `tab closed` (one `no tab yet` note on stderr),
-   in case the wait ran before its launch.
+   gets 5 s of grace, re-checked every second, before `tab closed` (one
+   `no tab yet` note on stderr), in case the wait ran before its launch.
    Everything else (questions to the user, idle turns) keeps it waiting; a
    permission dialog prints one `blocked` note on stderr and keeps waiting.
    You never handle a stuck child: the user answers it in its tab, or closes
