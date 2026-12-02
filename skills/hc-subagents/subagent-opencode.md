@@ -1,6 +1,6 @@
 ---
 name: subagent-opencode
-description: opencode subagent (model from opencode.jsonc, inco/glm-5.3-flash:fast) that does one bead (task = the bead id)
+description: opencode subagent (model from opencode.jsonc, inco/glm-5.3-flash:fast) that does one bead (task = the bead id: its title)
 command: opencode --auto
 ---
 You are a subagent. The user is watching this tab and may steer you.

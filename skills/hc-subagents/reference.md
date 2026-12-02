@@ -10,7 +10,8 @@ something `hcs` doesn't cover.
   `claude --permission-mode auto`. Its body is the protocol: claim the bead, do
   it, ask the user in the tab when stuck or with a question, and only once the
   bead is closed end with a `REPORT: done — …` line. hc sends the body plus
-  the task (the bead id) as the first message, once the agent is ready.
+  the task (the bead id: its title) as the first message, once the agent is
+  ready.
 - `subagent-opencode.md` is the same protocol for `hcs launch --agent
   opencode`, with command `opencode --auto` (auto-approves permissions that
   aren't explicitly denied, like Claude's auto mode). Keep its body identical to
@@ -20,7 +21,8 @@ something `hcs` doesn't cover.
   `GLM-5.3-Flash`. Never use glm-5.3 or glm-5.3:fast (gone), nor
   `anthropic/*` (opencode can't use the Claude Max subscription since March
   2026). If hc reports the first message unsent, `hcs launch` waits for
-  opencode's `Ask anything` prompt and sends the body plus the bead id itself.
+  opencode's `Ask anything` prompt and sends the body plus the bead id and
+  title itself (the same message hc sends the other agents).
 - `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `wait`, `read`,
   `get`, `kill` and `rm`. It isn't called `sa`, because that
   name would shadow `/usr/sbin/sa`.
@@ -89,7 +91,8 @@ herdr-smolvm VM. Checked against hc 0.1.22 and a live VM:
 
 ```sh
 hc run --bg --name <bead> --cwd <repo> \
-  --label herdr.space=<space> --label herdr.tab=tab-<bead> subagent <bead>
+  --label herdr.space=<space> --label herdr.tab=tab-<bead> \
+  subagent '<bead>: <title>'
 hc wait <bead> --timeout 300        # ended:false means a check-in; wait again
 hc read --lines 60 <bead>
 hc kill <bead>; hc rm <bead>

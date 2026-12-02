@@ -66,6 +66,20 @@ def template_body(name):
         return f.read().split("\n---\n", 1)[1].strip()
 
 
+def task_text(cwd, bead):
+    """The text hc appends after the template's 'Bead:' line: '<id>: <title>',
+    the title from one bd show in the children's cwd. Just the bead id when bd
+    can't produce a title (missing bead, no beads db there, bd trouble): the
+    title is cosmetic, the protocol only needs the id."""
+    try:
+        out = subprocess.run(["bd", "show", bead, "--json", "--brief-deps"], cwd=cwd,
+                             capture_output=True, text=True, check=True)
+        title = json.loads(out.stdout)[0]["title"]
+        return f"{bead}: {title}" if title else bead
+    except Exception:  # a failed title lookup never blocks a launch
+        return bead
+
+
 def ensure_template(name):
     """Link <name>.md (beside this script) into hc's templates folder, repointing
     stale links from older checkouts."""
@@ -97,15 +111,16 @@ def address(bead, on):
     return f"{on}/{bead}" if on else bead
 
 
-def deliver(bead, terminal, agent):
-    """Send the protocol and the bead id ourselves, once the agent's prompt shows;
-    returns an error string, or None on success."""
+def deliver(bead, terminal, agent, task):
+    """Send the message hc would send itself — the protocol, then 'Bead:
+    <task>' — once the agent's prompt shows; returns an error string, or None
+    on success."""
     ready = hc("wait", terminal, "--output", READY[agent], "--timeout", "60")
     if "error" in ready or ready.get("reason") == "exit":
         return f"its prompt never showed ({err_text(ready) if 'error' in ready else 'exited'})"
     if READY[agent] not in hc_read(terminal, 200):
         return f"'{READY[agent]}' never showed"
-    sent = hc("send", terminal, f"{template_body(TEMPLATES[agent])} {bead}")
+    sent = hc("send", terminal, f"{template_body(TEMPLATES[agent])}\n\n{task}")
     return err_text(sent) if "error" in sent else None
 
 
@@ -114,9 +129,10 @@ def start_bead(bead, template, agent, cwd, space_id, on):
     failed, or started with the task unsent."""
     terminal = address(bead, on)
     machine_flags = ["--on", on] if on else []
+    task = task_text(cwd, bead)
     run = hc("run", "--bg", *machine_flags, "--name", bead, "--cwd", cwd,
              "--label", f"herdr.space={space_id}", "--label", f"herdr.tab=tab-{bead}",
-             template, bead)
+             template, task)
     if "error" in run:
         return f"{bead}: launch failed: {err_text(run)}"
 
@@ -126,7 +142,7 @@ def start_bead(bead, template, agent, cwd, space_id, on):
         return started
 
     if agent in READY:  # hc run didn't deliver the task: send it ourselves
-        unsent_reason = deliver(bead, terminal, agent)
+        unsent_reason = deliver(bead, terminal, agent, task)
         if not unsent_reason:
             return f"{started} ({agent}), task sent"
     else:

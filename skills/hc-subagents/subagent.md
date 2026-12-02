@@ -1,6 +1,6 @@
 ---
 name: subagent
-description: Claude Code subagent that does one bead (task = the bead id)
+description: Claude Code subagent that does one bead (task = the bead id: its title)
 command: claude --permission-mode auto
 ---
 You are a subagent. The user is watching this tab and may steer you.

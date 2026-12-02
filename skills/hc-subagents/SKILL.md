@@ -46,8 +46,8 @@ Everything below is the same with `--on <machine>` added.
 
 ## Happy path
 
-1. **Write the task into a bead.** The child receives only the bead id, so the
-   bead must hold everything:
+1. **Write the task into a bead.** The child receives the bead id and its
+   title, so the bead must hold everything:
    - the goal and the context the child needs;
    - its scope: which files are its own, and what not to touch;
    - the acceptance criteria and how to verify them;
