@@ -111,7 +111,9 @@ message).
 - `blocked` on stderr: the child is waiting on a permission dialog the user
   should answer in its tab. `hcs wait` keeps waiting.
 - `tab closed`: the user closed the child's tab, or it exited or was removed.
-  Read the bead status and notes on that line before relaunching.
+  Read the bead status and notes on that line before relaunching. A bead with
+  no tab at all gets 30 s of grace (one `no tab yet` note on stderr) before
+  this line: the wait may have run before or beside its launch.
 
 ## Planner inside herdr-core
 

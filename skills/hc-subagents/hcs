@@ -30,6 +30,9 @@ READY = {"opencode": "Ask anything"}
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
 POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn)
+GRACE = 30  # seconds a tab hc never found yet gets in wait, for a wait that
+            # ran before or beside its launch (a launched-before-wait typo'd
+            # name waits it out too, then reports closed)
 SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 
 
@@ -234,24 +237,40 @@ def wait_one(terminal):
     'REPORT: done' line, ('closed', report-or-None) when its tab closes or is
     gone, or ('error', message) on an hc error. Anything else (a question to
     the user, an idle turn) keeps it waiting; a permission dialog gets one note
-    on stderr; a lost screen read or a failed hc label crashes."""
+    on stderr; a lost screen read or a failed hc label crashes. A tab hc has
+    never found yet gets GRACE seconds — the wait may have run before or beside
+    its launch — with one note on stderr, before that counts as closed."""
     check_in = CHECK_IN_BLIND if blind(hc("get", terminal)) else CHECK_IN
     already_noted_blocked = False
+    appeared = False
+    first_not_found = None  # when an unseen tab's first not-found was seen
     while True:
         pass_start = time.monotonic()
         wait_json = hc("wait", terminal, "--timeout", str(check_in))
         get_json = hc("get", terminal)
         if "error" in wait_json or "error" in get_json:  # a gone tab has no screen left to read
-            return classify(wait_json, get_json, None)
-        on_screen = reports(terminal)
-        unseen = unseen_reports(on_screen, seen(get_json))
-        outcome = classify(wait_json, get_json, unseen[-1] if unseen else None)
-        if outcome:
-            if outcome[1]:  # returning a report: everything on screen is now seen
-                labelled = hc("label", terminal, f"{SEEN}={len(on_screen)}")
-                if "error" in labelled:  # crash: unlabelled, a rerun returns the same report
-                    raise RuntimeError(labelled["error"])
-            return outcome
+            if appeared or not all(hc_json["error"]["kind"] == "not_found"
+                                   for hc_json in (wait_json, get_json) if "error" in hc_json):
+                return classify(wait_json, get_json, None)
+            if first_not_found is None:  # hc hasn't registered a launch it may be racing
+                first_not_found = time.monotonic()
+                print(f"{terminal}: no tab yet (a launch may still be starting it); "
+                      f"giving it {GRACE}s before calling it closed",
+                      file=sys.stderr, flush=True)
+            elif time.monotonic() - first_not_found > GRACE:
+                return "closed", None
+            # falls through to the idle-turn pacing below, then retries
+        else:
+            appeared = True
+            on_screen = reports(terminal)
+            unseen = unseen_reports(on_screen, seen(get_json))
+            outcome = classify(wait_json, get_json, unseen[-1] if unseen else None)
+            if outcome:
+                if outcome[1]:  # returning a report: everything on screen is now seen
+                    labelled = hc("label", terminal, f"{SEEN}={len(on_screen)}")
+                    if "error" in labelled:  # crash: unlabelled, a rerun returns the same report
+                        raise RuntimeError(labelled["error"])
+                return outcome
         if "blocked" in (status(wait_json), status(get_json)):
             if not already_noted_blocked:
                 print(f"{terminal}: blocked (a dialog in its tab awaits the user); still waiting",
