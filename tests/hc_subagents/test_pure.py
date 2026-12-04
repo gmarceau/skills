@@ -264,41 +264,39 @@ def first_get(t=None):
 
 
 @pytest.mark.parametrize("template", ["subagent", "subagent-opencode"])
-def test_wait_one_returns_newest_report_and_labels_it_seen(hcs, monkeypatch, template):
+def test_wait_one_returns_newest_report_and_its_seen_count(hcs, monkeypatch, template):
     """A new report on a live tab: the newest unseen one is returned, the tab's
-    hcs.seen label moves to len(screen), and the timeout follows the template."""
+    seen count to label is len(screen), and the timeout follows the template."""
     fake = FakeHc(first_get(tab(template=template))
-                  + wait_get({}, tab(template=template)) + [("label", {})])
+                  + wait_get({}, tab(template=template)))
     reader = FakeReports([["REPORT: done — fixed the flake"]])
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, reader, sleeps)
-    assert hcs.wait_one("sk-w.1") == ("report", "REPORT: done — fixed the flake")
+    assert hcs.wait_one("sk-w.1") == ("report", "REPORT: done — fixed the flake", 1)
     timeout = hcs.CHECK_IN_BLIND if template == "subagent-opencode" else hcs.CHECK_IN
     assert fake.calls == [("get", "sk-w.1"), ("wait", "sk-w.1", "--timeout", str(timeout)),
-                          ("get", "sk-w.1"), ("label", "sk-w.1", "hcs.seen=1")]
+                          ("get", "sk-w.1")]  # never labels: wait does, once the line is out
     assert reader.calls == ["sk-w.1"]
 
 
-def test_wait_one_closed_path_labels_seen(hcs, monkeypatch):
+def test_wait_one_closed_path_counts_seen(hcs, monkeypatch):
     """A finished tab with reports on screen: the newest unseen report comes
-    back attached to 'closed', and it is labelled seen too."""
+    back attached to 'closed', with all of them to label seen."""
     screen = ["REPORT: done — one", "REPORT: done — two", "REPORT: done — three"]
-    fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab("finished"))
-                  + [("label", {})])
+    fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab("finished")))
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, FakeReports([screen]), sleeps)
-    assert hcs.wait_one("sk-w.2") == ("closed", "REPORT: done — three")
-    assert fake.calls[-1] == ("label", "sk-w.2", "hcs.seen=3")
+    assert hcs.wait_one("sk-w.2") == ("closed", "REPORT: done — three", 3)
     assert sleeps == []  # decided on the first poll, no idle pass
 
 
 def test_wait_one_closed_without_report_leaves_label_alone(hcs, monkeypatch):
-    """A finished tab with nothing unseen: 'closed' with no detail, no label
-    call (the script has none, so one would raise)."""
+    """A finished tab with nothing unseen: 'closed' with no detail and
+    nothing to label."""
     fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab("finished", seen=2)))
     stub_loop(monkeypatch, hcs, fake,
               FakeReports([["REPORT: done — a", "REPORT: done — b"]]), [])
-    assert hcs.wait_one("sk-w.3") == ("closed", None)
+    assert hcs.wait_one("sk-w.3") == ("closed", None, None)
 
 
 def test_wait_one_blocked_notice_printed_once(hcs, monkeypatch, capsys):
@@ -308,11 +306,11 @@ def test_wait_one_blocked_notice_printed_once(hcs, monkeypatch, capsys):
     fake = FakeHc(first_get()
                   + wait_get({}, blocked)  # blocked in hc get's status
                   + wait_get({"status": "blocked"}, blocked)  # and in hc wait's
-                  + wait_get({}, tab()) + [("label", {})])
+                  + wait_get({}, tab()))
     reader = FakeReports([[], [], ["REPORT: done — unstuck"]])
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, reader, sleeps)
-    assert hcs.wait_one("sk-w.4") == ("report", "REPORT: done — unstuck")
+    assert hcs.wait_one("sk-w.4") == ("report", "REPORT: done — unstuck", 1)
     err = capsys.readouterr().err
     assert err.count("blocked (a dialog in its tab awaits the user)") == 1
     assert sleeps == [hcs.POLL, hcs.POLL]  # two idle waits recorded, none real
@@ -322,13 +320,11 @@ def test_wait_one_skips_reports_labelled_seen(hcs, monkeypatch):
     """With hcs.seen=2 and the same two reports on screen, wait_one keeps
     waiting instead of returning them again, then returns the third."""
     two = ["REPORT: done — one", "REPORT: done — two"]
-    fake = FakeHc(first_get() + wait_get({}, tab(seen=2)) + wait_get({}, tab(seen=2))
-                  + [("label", {})])
+    fake = FakeHc(first_get() + wait_get({}, tab(seen=2)) + wait_get({}, tab(seen=2)))
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, FakeReports([two, two + ["REPORT: done — three"]]),
               sleeps)
-    assert hcs.wait_one("sk-w.5") == ("report", "REPORT: done — three")
-    assert fake.calls[-1] == ("label", "sk-w.5", "hcs.seen=3")
+    assert hcs.wait_one("sk-w.5") == ("report", "REPORT: done — three", 3)
     assert sleeps == [hcs.POLL]  # it really idled once first
 
 
@@ -336,47 +332,66 @@ def test_wait_one_live_exit_keeps_waiting(hcs, monkeypatch):
     """sk-05d: hc wait saying 'exit' while hc get says live is not a closed
     tab; wait_one idles and returns the child's later report."""
     fake = FakeHc(first_get() + wait_get({"reason": "exit"}, tab())
-                  + wait_get({}, tab()) + [("label", {})])
+                  + wait_get({}, tab()))
     sleeps = []
     stub_loop(monkeypatch, hcs, fake, FakeReports([[], ["REPORT: done — still here"]]),
               sleeps)
-    assert hcs.wait_one("sk-w.9") == ("report", "REPORT: done — still here")
+    assert hcs.wait_one("sk-w.9") == ("report", "REPORT: done — still here", 1)
     assert sleeps == [hcs.POLL]
 
 
-def test_wait_one_label_error_crashes(hcs, monkeypatch):
-    """If hc label fails, hcs crashes with hc's raw error (the report stays
-    unlabelled, so a rerun returns it)."""
-    fake = FakeHc(first_get() + wait_get({}, tab())
-                  + [("label", {"error": {"kind": "runtime", "message": "nope"}})])
-    stub_loop(monkeypatch, hcs, fake, FakeReports([["REPORT: done — x"]]), [])
-    with pytest.raises(RuntimeError, match="nope"):
-        hcs.wait_one("sk-w.6")
-
-
-@pytest.mark.parametrize("script,expected", [
-    pytest.param(wait_get({"error": {"kind": "not_found", "message": "no such tab"}},
-                         {"state": "live"}),
-                 ("closed", None), id="wait-not_found"),
+@pytest.mark.parametrize("script,screens,expected", [
+    pytest.param(wait_get({}, tab())
+                 + wait_get({"error": {"kind": "not_found", "message": "no such tab"}},
+                            {"state": "live"}),
+                 [[]], ("closed", None, None), id="seen-tab-then-wait-not_found"),
     pytest.param(wait_get({}, {"error": {"kind": "crashed", "message": "terminal vanished"}}),
-                 ("error", "terminal vanished"), id="get-other-error"),
+                 [], ("error", "terminal vanished", None), id="get-other-error"),
 ])
-def test_wait_one_short_circuits_before_reading_the_screen(hcs, monkeypatch, script, expected):
-    """An hc error on wait/get decides at once; the screen is never read and
-    nothing is labelled."""
-    reader = FakeReports([])  # any screen read here would exhaust it and explode
+def test_wait_one_short_circuits_before_reading_the_screen(hcs, monkeypatch, script, screens,
+                                                           expected):
+    """An hc error on wait/get decides at once — any kind but not_found, or
+    not_found once the tab has been seen; that pass reads no screen."""
+    reader = FakeReports(screens)  # one read too many would exhaust it and explode
     stub_loop(monkeypatch, hcs, FakeHc(first_get() + script), reader, [])
     assert hcs.wait_one("sk-w.7") == expected
-    assert reader.calls == []
+    assert reader.screens == []
 
 
-def test_wait_one_gone_tab_uses_default_timing(hcs, monkeypatch):
-    """An opening hc get error (no such tab) just means default timing; the
-    loop's own wait/get then reports the tab closed."""
+def test_wait_one_never_seen_tab_closes_after_grace(hcs, monkeypatch, capsys):
+    """A tab hc never found gets GRACE seconds, re-checked every GRACE_RETRY,
+    with one stderr note, before it counts as closed; default timing."""
     gone = {"error": {"kind": "not_found", "message": "no terminal"}}
-    fake = FakeHc(first_get(gone) + wait_get(gone, gone))
-    stub_loop(monkeypatch, hcs, fake, FakeReports([]), [])
-    assert hcs.wait_one("sk-w.8") == ("closed", None)
+    fake = FakeHc(first_get(gone) + wait_get(gone, gone) * 3)
+    sleeps = []
+    stub_loop(monkeypatch, hcs, fake, FakeReports([]), sleeps)
+    ticks = iter([0.0, 0.0, 1.0, 2.0, 2.0, hcs.GRACE + 2.0])  # pass starts + grace checks
+    hcs.time.monotonic = lambda: next(ticks)
+    assert hcs.wait_one("sk-w.8") == ("closed", None, None)
     assert fake.calls[1] == ("wait", "sk-w.8", "--timeout", str(hcs.CHECK_IN))
+    assert sleeps == [hcs.GRACE_RETRY, hcs.GRACE_RETRY]
+    assert capsys.readouterr().err.count("no tab yet") == 1
 
 
+# -- parse_reports: hard-wrapped summaries (sk-hsp) -------------------------
+
+@pytest.mark.parametrize("screen,expected", [
+    pytest.param("  REPORT: done — fixed the\n  parser flake\n\n❯ ",
+                 ["REPORT: done — fixed the parser flake"], id="indented"),
+    pytest.param("⏺ REPORT: done — fixed the\n  parser flake\n", 
+                 ["REPORT: done — fixed the parser flake"], id="claude-bullet"),
+    pytest.param("┃ REPORT: done — fixed the\n┃ parser flake\n┃\n",
+                 ["REPORT: done — fixed the parser flake"], id="opencode-bar"),
+    pytest.param("  REPORT: done — one\n\n  later text\n",
+                 ["REPORT: done — one"], id="blank-line-ends-it"),
+    pytest.param("⏺ REPORT: done — one\n⏺ next message\n  ⎿  tool output\n",
+                 ["REPORT: done — one"], id="next-block-ends-it"),
+    pytest.param("  REPORT: done — one\n  REPORT: done — two\n",
+                 ["REPORT: done — one", "REPORT: done — two"], id="report-never-continues"),
+    pytest.param("  REPORT: done — one\n    code block\n",
+                 ["REPORT: done — one"], id="deeper-indent-ends-it"),
+    pytest.param("REPORT: done — bare\nnext line\n",
+                 ["REPORT: done — bare"], id="bare-never-joins"),
+])
+def test_parse_reports_joins_wrapped_summary(hcs, screen, expected):
+    assert hcs.parse_reports(screen) == expected

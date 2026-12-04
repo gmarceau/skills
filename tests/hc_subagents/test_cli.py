@@ -49,8 +49,8 @@ def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
     monkeypatch.setattr(hcs, "hc", fake_hc)
     templates, pushed, delivered = [], [], []
 
-    def fake_deliver(b, agent_):
-        delivered.append((b, agent_))
+    def fake_deliver(bead, terminal, agent_, task):
+        delivered.append((terminal, agent_))
         return deliver_result
 
     monkeypatch.setattr(hcs, "ensure_template", lambda name: templates.append(name))
@@ -79,7 +79,7 @@ def run_deliver(hcs, monkeypatch, *, replies, screen, bead="bd-1", agent="openco
 
     monkeypatch.setattr(hcs, "hc_read", fake_hc_read)
     monkeypatch.setattr(hcs, "template_body", lambda name: f"proto({name})")
-    return fake_hc, reads, hcs.deliver(bead, agent)
+    return fake_hc, reads, hcs.deliver(bead, bead, agent, bead)
 
 
 # ------------------------------ main / argparse ------------------------------
@@ -342,7 +342,7 @@ def test_deliver_success_sends_protocol_plus_bead(hcs, monkeypatch):
     assert got is None
     assert reads == [("bd-1", 200)]
     assert fake_hc.calls == [("wait", "bd-1", "--output", "Ask anything", "--timeout", "60"),
-                             ("send", "bd-1", "proto(subagent-opencode) bd-1")]
+                             ("send", "bd-1", "proto(subagent-opencode)\n\nbd-1")]
 
 
 # ----------------------------------- wait ------------------------------------
@@ -351,9 +351,9 @@ def test_deliver_success_sends_protocol_plus_bead(hcs, monkeypatch):
 def test_wait_processes_beads_serially_in_order(hcs, monkeypatch, capsys):
     """wait is a serial loop over beads: one wait_one call each, in order,
     one printout per bead; only the report branch reads the terminal back."""
-    results = {"b1": ("report", "REPORT: done — all good"),
-               "b2": ("closed", None),
-               "b3": ("error", "terminal vanished")}
+    results = {"b1": ("report", "REPORT: done — all good", 2),
+               "b2": ("closed", None, None),
+               "b3": ("error", "terminal vanished", None)}
     got = []
 
     def fake_wait_one(b):
@@ -368,7 +368,65 @@ def test_wait_processes_beads_serially_in_order(hcs, monkeypatch, capsys):
     assert capsys.readouterr().out == ("b1: live | REPORT: done — all good\n"
                                        "b2: tab closed\n"
                                        "b3: hc error: terminal vanished\n")
-    assert fake_hc.calls == [("get", "b1")]
+    assert fake_hc.calls == [("get", "b1"), ("label", "b1", "hcs.seen=2")]
+
+
+def test_wait_flushes_each_line_before_labelling_it_seen(hcs, monkeypatch, capsys):
+    """sk-hsp: a caller's timeout can kill the wait at any moment. Each line is
+    out (flushed) before its report is labelled seen, and before the next bead
+    is waited on; a report is never marked seen while still in a buffer."""
+    events = []
+
+    class Out:
+        def write(self, text):
+            events.append(("write", text))
+
+        def flush(self):
+            events.append(("flush",))
+
+    def fake_wait_one(bead):
+        events.append(("wait_one", bead))
+        return {"b1": ("report", "REPORT: done — one", 1),
+                "b2": ("closed", "REPORT: done — two", 3)}[bead]
+
+    def fake_hc(*args):
+        events.append(args)
+        return {"status": "idle"} if args[0] == "get" else {}
+
+    monkeypatch.setattr(hcs, "wait_one", fake_wait_one)
+    monkeypatch.setattr(hcs, "hc", fake_hc)
+    monkeypatch.setattr(hcs.sys, "stdout", Out())
+    hcs.wait(["b1", "b2"])
+    labels = [e for e in events if e[0] in ("label", "flush", "wait_one")]
+    assert labels == [("wait_one", "b1"), ("flush",), ("label", "b1", "hcs.seen=1"),
+                      ("wait_one", "b2"), ("flush",), ("label", "b2", "hcs.seen=3")]
+    writes = "".join(e[1] for e in events if e[0] == "write")
+    assert writes == "b1: idle | REPORT: done — one\nb2: tab closed | REPORT: done — two\n"
+
+
+def test_main_line_buffers_stdout(hcs, monkeypatch):
+    """main switches stdout to line buffering, so every command's lines reach
+    a piped caller as they're printed."""
+    got = []
+
+    class Out:
+        def reconfigure(self, **kwargs):
+            got.append(kwargs)
+
+    monkeypatch.setattr(hcs.sys, "stdout", Out())
+    monkeypatch.setattr(hcs, "finish", lambda beads: None)
+    assert hcs.main(["hcs", "done", "b1"]) == 0
+    assert got == [{"line_buffering": True}]
+
+
+def test_mark_seen_tolerates_a_gone_tab_and_crashes_otherwise(hcs, monkeypatch):
+    """A tab removed meanwhile has nothing to label; any other hc label error
+    crashes with hc's raw error (unlabelled, a rerun returns the report again)."""
+    monkeypatch.setattr(hcs, "hc", lambda *a: {"error": {"kind": "not_found", "message": "x"}})
+    hcs.mark_seen("b1", 1)
+    monkeypatch.setattr(hcs, "hc", lambda *a: {"error": {"kind": "runtime", "message": "nope"}})
+    with pytest.raises(RuntimeError, match="nope"):
+        hcs.mark_seen("b1", 1)
 
 
 # --------------------------------- finish ------------------------------------

@@ -72,6 +72,12 @@ Everything below is the same with `--on <machine>` added.
    `no tab yet` note on stderr), in case the wait ran before its launch.
    Everything else (questions to the user, idle turns) keeps it waiting; a
    permission dialog prints one `blocked` note on stderr and keeps waiting.
+   **If your shell tool caps its timeout** (ECA's stops at 600 s), the wait
+   may be killed before every child reports. A rerun is safe, because each
+   line is printed and flushed before its report counts as returned. But
+   rerun it with **only the beads that haven't printed a line yet**: a bead
+   whose report you already got waits for a *new* report, and since the wait
+   is serial, it would block the beads after it.
    You never handle a stuck child: the user answers it in its tab, or closes
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.

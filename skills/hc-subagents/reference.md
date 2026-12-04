@@ -54,7 +54,12 @@ something `hcs` doesn't cover.
   `REPORT: stuck` or `REPORT: question`. Stuck children are the user's to
   handle, in the tab. Whether a report is new is counted, not matched by
   text: the tab's `hcs.seen` label (`hc label`) holds how many of the
-  screen's reports `hcs wait` has returned. hcs keeps no files: the tab is
+  screen's reports `hcs wait` has returned. It is set only after the
+  report's line is printed and flushed, so a wait killed by a caller's
+  timeout never marks a report seen that the caller didn't get; at worst a
+  rerun prints it again. A summary Claude or opencode hard-wrapped onto
+  further screen lines (same indent or `┃` bar, up to a blank line or the
+  next block) is joined back into one line. hcs keeps no files: the tab is
   found by its name (the bead), its `hc get` template picks the check-in,
   and the label lives and dies with the terminal, so a relaunched tab starts
   at 0. So a child that finished before the wait began still returns, and an
