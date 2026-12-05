@@ -90,8 +90,11 @@ Everything below is the same with `--on <machine>` added.
    out, at most `focus_wait_max` (5 min) for the whole call. The user closes a held tab when
    done reading; `hcs release <bead>` unholds; when they say "wait, I'm reading" in the chat,
    run `hcs hold <bead>` yourself (with `--on` in a VM: VM tabs get no focus protection).
+   While `hcs done` runs, a planner can't hold anything: the protections it sees are only the
+   focus wait, the user's own shell `hcs hold`, and (`prompt_hold: true`) a typed hold — and a
+   `hcs done` killed by the caller's timeout leaves the tab standing, so hold it, then rerun.
    With `prompt_hold: true` in hcs.json (off by default), typing `hold` unsent in a tab's
-   input area holds it the same way; Esc clears it. Never rerun `hcs done --force` to clear
+   input area holds it the same way; Esc (backspace under opencode) clears it. Never rerun `hcs done --force` to clear
    a held tab: that kills it under their eyes. Tabs that never reported skip
    the grace but keep the same protections.
 

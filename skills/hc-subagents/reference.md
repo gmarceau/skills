@@ -45,9 +45,12 @@ something `hcs` doesn't cover.
 - **The user reads a report right when it lands, sometimes.** So `mark_seen`
   stamps `hcs.reported=<epoch>` beside `hcs.seen`, and `hcs done` protects
   reported tabs (`protected_close`): labels are re-read every pass, so a
-  hold — `hcs hold <bead>...` (a bare `hcs hold` holds every reported host
-  tab), `hcs release` unholds, or the user closing the tab — wins whenever it
-  lands, and skipping prints `<bead>: held …; skipped`, never an error. A
+  hold (`hcs hold <bead>...`; a bare hold covers every reported host tab;
+  `hcs release` unholds) wins whenever it lands, and skipping prints
+  `<bead>: held …; skipped`, never an error. A planner running done can't
+  hold meanwhile: while done runs the protections it sees are only the
+  focus wait, a shell `hcs hold` of the user's, and prompt_hold; a done
+  killed by its caller's timeout leaves the tab standing — hold, then rerun. A
   fresh report also gets `REPORT_GRACE` (10 s) before anything may close it,
   so the user can switch over; a pane focused in *the visible Herdr window*
   (`view.json`: `spaces[active]` is the window, its `focused`
@@ -61,7 +64,9 @@ something `hcs` doesn't cover.
   unreadable file warns once and the builtins stand. `FOCUS_WAIT_MAX` is one
   pool for the whole call: run done with a caller timeout above it. With
   `prompt_hold: true`, the input-box line (claude `❯` / opencode `┃`, the
-  *whole* draft text `hold`) skips the tab too — Esc clears it; hc's
+  *whole* draft text `hold`, verified live on claude's `❯\xa0hold` and
+  opencode's indented `┃  hold`) skips the tab too — Esc (backspace under
+  opencode) clears it; hc's
   draft_wait may still deliver it once, waking the finished child in vain.
   On a machine (`--on`), tabs get no focus protection: the view is the
   host's — hold them instead.

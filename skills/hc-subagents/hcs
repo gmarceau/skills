@@ -51,14 +51,14 @@ GRACE_RETRY = 1  # seconds between the re-checks while that grace runs out
 REPORT_GRACE = 10  # seconds a reported tab stands past its stamp even
                    # unfocused: the few the user needs to see the report and
                    # hold the tab
-FOCUS_WAIT_MAX = 300  # done waits out a reported tab focused in the visible
-                      # Herdr window at most this long, once per done call,
-                      # for the whole call's tabs
+FOCUS_WAIT_MAX = 300  # done waits out a tab focused in the visible Herdr
+                      # window at most this long, once per done call, for
+                      # the whole call's tabs
 PROMPT_HOLD = False  # done also skips a tab whose prompt line reads an
                      # unsent 'hold' (the user typed it; Esc clears it)
 SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
-REPORTED = "hcs.reported"  # epoch when its newest report was returned: what a
-                           # done treats as 'may be being read'
+REPORTED = "hcs.reported"  # epoch when its newest report was returned: buys
+                           # REPORT_GRACE, nothing else
 HOLD = "hcs.hold"  # ='1': the user is reading this tab (hcs hold); done skips
                    # it; an empty value (hcs release) unholds it
 
@@ -89,9 +89,10 @@ def space():
 def apply_config():
     """hcs.json beside this script overrides the timing constants above: an
     object whose keys name them lowercase ('poll': 3, 'prompt_hold': true).
-    Only the settings may appear, each with its default's type (a bool cannot
-    stand in for an int); a missing key or file, an unknown key or an
-    unusable value keeps the default, and an unreadable file warns."""
+    Only the settings may appear, each with its default's type and at least
+    1 (a 0 would spin the wait and protection loops on hc get); unknown
+    keys, wrong types and non-positive ints warn and keep the default, an
+    unreadable file warns too, and only a missing file stays silent."""
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hcs.json")
     settings = {"check_in": CHECK_IN, "check_in_blind": CHECK_IN_BLIND,
                 "poll": POLL, "grace": GRACE, "grace_retry": GRACE_RETRY,
@@ -100,18 +101,26 @@ def apply_config():
     try:
         with open(path) as f:
             values = json.load(f)
+    except FileNotFoundError:
+        return
     except (OSError, ValueError) as e:
         print(f"hcs.json unreadable ({e}); the builtin settings stand",
               file=sys.stderr)
         return
     if not isinstance(values, dict):
+        print("hcs.json: not an object; the builtin settings stand",
+              file=sys.stderr)
         return
     for key, value in values.items():
-        if key in settings:
-            if type(value) is type(settings[key]):
-                globals()[key.upper()] = value
-        else:
+        if key not in settings:
             print(f"hcs.json: ignoring {key} (unknown setting)", file=sys.stderr)
+        elif type(value) is not type(settings[key]):
+            print(f"hcs.json: ignoring {key} ({value} is not the default's "
+                  f"{type(settings[key]).__name__})", file=sys.stderr)
+        elif isinstance(value, int) and not isinstance(value, bool) and value < 1:
+            print(f"hcs.json: ignoring {key} (must be at least 1)", file=sys.stderr)
+        else:
+            globals()[key.upper()] = value
 
 
 def template_src(name):
@@ -412,7 +421,7 @@ def focused_terminals():
             view = json.load(f)
         window = view.get("spaces", {}).get(view.get("active"))
         focused = (view.get("tabs", {}).get(window) or {}).get("focused")
-    except (OSError, ValueError):
+    except (AttributeError, OSError, ValueError):
         return set()
     return {focused.rsplit(":", 1)[-1]} if focused else set()
 
@@ -458,6 +467,8 @@ def protected_close(terminal, addresses, on, focus_deadline):
                   f"reading); skipped — Esc clears it, a later done closes")
             return
         try:
+            # The stamp dates the wait's return, not the screen: a serial
+            # wait only ages the report, growing the grace, never shrinking it.
             age = max(time.time() - float(labels[REPORTED]), 0.0)
         except (KeyError, ValueError):
             age = REPORT_GRACE  # no usable stamp: no grace owed
@@ -481,8 +492,9 @@ def protected_close(terminal, addresses, on, focus_deadline):
 
 # The input-box line only — the whole draft text is 'hold'. opencode's ┃
 # opens every message line and Claude quotes with >, so a message line that
-# merely ends with hold must not count.
-PROMPT_HOLD_RE = re.compile(r"^[ \t]*[❯>┃][ \t]*hold[ \t]*$", re.M)
+# merely ends with hold must not count; the separator Claude draws between a
+# glyph and its text is a non-breaking space (\xa0).
+PROMPT_HOLD_RE = re.compile(r"^[ \t\xa0]*[❯>┃][ \t\xa0]*hold[ \t\xa0]*$", re.M)
 
 
 def prompt_holds(terminal):
@@ -498,10 +510,11 @@ def prompt_holds(terminal):
 
 
 def holds(beads, on, value):
-    """Set HOLD=value on each bead's tab — '1' holds it (done skips it until
-    the user closes the tab, which clears the label anyway), an empty value
-    releases it — and print one line per tab. No bead ids and no --on: the
-    reported host tabs of the active space (a hold), the held ones (a release)."""
+    """Set HOLD=value on each bead's tab — '1' holds it (done skips it; the
+    user closes the tab when read, or `hcs release` releases it sooner), an
+    empty value releases it — and print one line per tab. No bead ids and no
+    --on: the reported host tabs of the active space (a hold), the held ones
+    (a release)."""
     if not beads:
         beads = discovered(REPORTED if value else HOLD, on)
         if not beads:
