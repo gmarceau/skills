@@ -74,8 +74,9 @@ def space():
 
 def apply_config():
     """hcs.json beside this script overrides the timing constants above: an
-    object of their lowercase names ('poll': 3). Unknown keys and values not
-    of the default's type warn and are ignored; a missing file is fine."""
+    object of their lowercase names ('poll': 3). Unknown keys, values not of
+    the default's type, and poll or grace_retry under 1 warn and are ignored;
+    a missing file is fine."""
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hcs.json")
     try:
         with open(path) as f:
@@ -87,7 +88,10 @@ def apply_config():
         print(f"hcs.json ignored ({e})", file=sys.stderr)
         return
     for key, value in items:
-        if key in SETTINGS and type(value) is type(globals()[key.upper()]):
+        if key in ("poll", "grace_retry") and type(value) is int and value < 1:
+            print(f"hcs.json: ignoring {key}: {value} (under 1 spins the wait loop)",
+                  file=sys.stderr)
+        elif key in SETTINGS and type(value) is type(globals()[key.upper()]):
             globals()[key.upper()] = value
         else:
             print(f"hcs.json: ignoring {key}: {value!r}", file=sys.stderr)
@@ -424,7 +428,7 @@ def finish(terminals, force=False):
     hold it; then a held tab, or the one focused in the visible Herdr window,
     is skipped: the user is reading it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
     if not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
-        time.sleep(REPORT_GRACE)
+        time.sleep(max(REPORT_GRACE, 0))
     for terminal in terminals:
         get_json = hc("get", terminal)
         if "error" in get_json and get_json["error"]["kind"] == "not_found":
