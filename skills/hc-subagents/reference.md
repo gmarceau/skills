@@ -53,7 +53,13 @@ something `hcs` doesn't cover.
   whole call, then closes anyway. Never-reported tabs (stuck children) close
   at once. The timing knobs — `check_in`, `poll`, `focus_wait_max`, … — come
   from the flat `hcs.json` beside the script; a missing key or file keeps the
-  built-in default. Machine tabs are outside the view (it is the host's): for
+  built-in default. `prompt_hold: true` (off by default) makes done also skip
+  a tab whose prompt line (claude's `❯`, opencode's `┃`) reads an unsent
+  `hold` — the user typed it in the input area they are reading instead of
+  running hcs hold; it stays on screen until Esc, when a later done closes,
+  and hc may still deliver it once after its draft_wait (the finished child
+  wakes for nothing).
+  Machine tabs are outside the view (it is the host's): for
   a VM child, the user holds.
 - **`hc wait` handles turns.** A template launch counts as working until the
   turn advances past the task's delivery. After an `hc send` from the same

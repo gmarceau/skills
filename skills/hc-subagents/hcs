@@ -19,7 +19,8 @@ done: hc finds a machine's terminals only as MACHINE/NAME, never by bare name.
 Children ask the user in their tab when stuck; they write REPORT: only when
 done. A done that lands while they read is polite about it: a held tab is
 skipped, a focused one is waited out (hcs.json's focus_wait_max), and --force
-closes regardless.
+closes regardless. With prompt_hold on, an unsent 'hold' typed in a tab's
+prompt line holds it too.
 """
 import argparse
 import json
@@ -48,6 +49,8 @@ GRACE = 5  # seconds a tab hc never found yet gets in wait, for a wait that
 GRACE_RETRY = 1  # seconds between the re-checks while that grace runs out
 FOCUS_WAIT_MAX = 300  # done waits out a focused reported tab at most this
                       # long, once per done call, for the whole call's tabs
+PROMPT_HOLD = False  # done also skips a tab whose prompt line reads an
+                     # unsent 'hold' (the user typed it; Esc clears it)
 SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
 REPORTED = "hcs.reported"  # epoch when its newest report was returned: what a
                            # done treats as 'may be being read'
@@ -424,6 +427,18 @@ def unfocused_note(addresses, deadline):
     return " (the pane lost focus; closed)" if said else ""
 
 
+PROMPT_HOLD_RE = re.compile(r"[❯>┃]\s*hold\b")
+
+
+def prompt_holds(terminal):
+    """Whether the tab's prompt line reads an unsent 'hold': typed in the
+    input area (claude's ❯, opencode's ┃) instead of running hcs hold. It
+    stays on screen until Esc clears it, when a later done closes the tab; hc
+    may still deliver it once after its draft_wait, waking the finished child
+    in vain."""
+    return PROMPT_HOLD_RE.search(hc_read(terminal, 8)) is not None
+
+
 def holds(beads, on, value):
     """Set HOLD=value on each bead's tab — '1' holds it (done skips it until
     the user closes the tab, which clears the label anyway), an empty value
@@ -477,8 +492,10 @@ def finish(terminals, force=False):
     skipped — it stands until they close the tab or `hcs release` — and one
     whose pane is focused in a Herdr window is waited out first, at most
     FOCUS_WAIT_MAX for the whole call (unfocused_note; both the bead name and
-    the tab's own address count, the view names auto ids). --force closes
-    regardless; tabs that never reported close at once, as before."""
+    the tab's own address count, the view names auto ids). With PROMPT_HOLD
+    on, one whose prompt line reads an unsent 'hold' is skipped the same way
+    (prompt_holds). --force closes regardless; tabs that never reported close
+    at once, as before."""
     deadline = time.monotonic() + FOCUS_WAIT_MAX
     for terminal in terminals:
         get_json = hc("get", terminal)
@@ -489,6 +506,10 @@ def finish(terminals, force=False):
         if labels.get(HOLD) == "1":
             print(f"{terminal}: held (the user is reading it); skipped — it "
                   f"closes when they close the tab, or with --force")
+            continue
+        if PROMPT_HOLD and prompt_holds(terminal):
+            print(f"{terminal}: 'hold' in its prompt line (the user is "
+                  f"reading); skipped — Esc clears it, a later done closes")
             continue
         if labels.get(REPORTED):
             addresses = {terminal, get_json.get("address") or terminal}

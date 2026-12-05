@@ -87,6 +87,8 @@ Everything below is the same with `--on <machine>` added.
    `<bead>: held (the user is reading it); skipped`, which is not an error, and one whose pane
    is focused in a Herdr window is waited out first (at most `focus_wait_max`, 5 min, then
    closed anyway). The user closes a held tab when done reading; `hcs release <bead>` unholds.
+   With `prompt_hold: on` in hcs.json (off by default), typing `hold` unsent in a tab's input
+   area holds it the same way; Esc clears it, and a later `hcs done` closes.
    Never rerun `hcs done --force` to clear a held tab: that kills it under their eyes. Tabs
    that never reported (stuck, errored) close at once, as before.
 
