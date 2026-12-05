@@ -7,21 +7,17 @@
                      new 'REPORT: done — ...' or its tab closes
   hcs resume [--on MACHINE] [--cwd DIR] [--agent A] [--session ID] BEAD
                      relaunch a closed child on its agent's own session
-  hcs hold [--on MACHINE] [BEAD...]   keep tabs open for the user to read;
-                     done skips held tabs until they close them
-  hcs release [--on MACHINE] [BEAD...]   undo a hold
+  hcs hold [--on MACHINE] [BEAD...]   keep tabs open for the user to read
+                     (no beads: the tab focused in the visible Herdr window)
   hcs done [--on MACHINE] [--force] BEAD...   kill and remove their terminals
 
 --on runs the children on another hc machine (see `hc machine ls`), such as a
-herdr-smolvm VM. Give the same --on to launch, wait, resume, hold, release and
-done: hc finds a machine's terminals only as MACHINE/NAME, never by bare name.
+herdr-smolvm VM. Give the same --on to launch, wait, resume, hold and done: hc
+finds a machine's terminals only as MACHINE/NAME, never by bare name.
 
 Children ask the user in their tab when stuck; they write REPORT: only when
-done. A done that lands while they read is polite about it: a reported tab
-first gets report_grace to be noticed and held, a held one is always skipped,
-a pane focused in the visible Herdr window is waited out (hcs.json's
-focus_wait_max), and --force closes regardless. With prompt_hold on, an
-unsent 'hold' typed in a tab's prompt line holds it too.
+done. done first gives live tabs report_grace, then skips held and focused
+ones (the user is reading); --force closes regardless.
 """
 import argparse
 import json
@@ -42,25 +38,15 @@ READY = {"opencode": "Ask anything"}
 # any of them (keys are the lowercase names).
 CHECK_IN = 60  # seconds per hc wait call; hcs wait loops over them
 CHECK_IN_BLIND = 10  # same, for an agent in READY (hc never reports its turn ends)
-POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn);
-          # also the recheck pace while done waits out a focused tab
+POLL = 5  # min seconds per loop pass when hc wait returns early (idle turn)
 GRACE = 5  # seconds a tab hc never found yet gets in wait, for a wait that
            # ran before or beside its launch (a launched-before-wait typo'd
            # name waits it out too, then reports closed)
 GRACE_RETRY = 1  # seconds between the re-checks while that grace runs out
-REPORT_GRACE = 10  # seconds a reported tab stands past its stamp even
-                   # unfocused: the few the user needs to see the report and
-                   # hold the tab
-FOCUS_WAIT_MAX = 300  # done waits out a tab focused in the visible Herdr
-                      # window at most this long, once per done call, for
-                      # the whole call's tabs
-PROMPT_HOLD = False  # done also skips a tab whose prompt line reads an
-                     # unsent 'hold' (the user typed it; Esc clears it)
+REPORT_GRACE = 10  # seconds done waits before closing live tabs: to see a report and hold it
+SETTINGS = ("check_in", "check_in_blind", "poll", "grace", "grace_retry", "report_grace")
 SEEN = "hcs.seen"  # hc label on each tab: how many of its reports were returned
-REPORTED = "hcs.reported"  # epoch when its newest report was returned: buys
-                           # REPORT_GRACE, nothing else
-HOLD = "hcs.hold"  # ='1': the user is reading this tab (hcs hold); done skips
-                   # it; an empty value (hcs release) unholds it
+HOLD = "hcs.hold"  # ='1': the user is reading this tab (hcs hold); done skips it
 
 
 def hc(*args):
@@ -88,39 +74,19 @@ def space():
 
 def apply_config():
     """hcs.json beside this script overrides the timing constants above: an
-    object whose keys name them lowercase ('poll': 3, 'prompt_hold': true).
-    Only the settings may appear, each with its default's type and at least
-    1 (a 0 would spin the wait and protection loops on hc get); unknown
-    keys, wrong types and non-positive ints warn and keep the default, an
-    unreadable file warns too, and only a missing file stays silent."""
+    object of their lowercase names ('poll': 3). Unknown keys and values not
+    of the default's type warn and are ignored; a missing file is fine."""
     path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hcs.json")
-    settings = {"check_in": CHECK_IN, "check_in_blind": CHECK_IN_BLIND,
-                "poll": POLL, "grace": GRACE, "grace_retry": GRACE_RETRY,
-                "report_grace": REPORT_GRACE, "focus_wait_max": FOCUS_WAIT_MAX,
-                "prompt_hold": PROMPT_HOLD}
     try:
         with open(path) as f:
             values = json.load(f)
     except FileNotFoundError:
         return
-    except (OSError, ValueError) as e:
-        print(f"hcs.json unreadable ({e}); the builtin settings stand",
-              file=sys.stderr)
-        return
-    if not isinstance(values, dict):
-        print("hcs.json: not an object; the builtin settings stand",
-              file=sys.stderr)
-        return
     for key, value in values.items():
-        if key not in settings:
-            print(f"hcs.json: ignoring {key} (unknown setting)", file=sys.stderr)
-        elif type(value) is not type(settings[key]):
-            print(f"hcs.json: ignoring {key} ({value} is not the default's "
-                  f"{type(settings[key]).__name__})", file=sys.stderr)
-        elif isinstance(value, int) and not isinstance(value, bool) and value < 1:
-            print(f"hcs.json: ignoring {key} (must be at least 1)", file=sys.stderr)
-        else:
+        if key in SETTINGS and type(value) is type(globals()[key.upper()]):
             globals()[key.upper()] = value
+        else:
+            print(f"hcs.json: ignoring {key}: {value!r}", file=sys.stderr)
 
 
 def template_src(name):
@@ -403,179 +369,75 @@ def wait(terminals):
 
 
 def mark_seen(terminal, count):
-    """Label the tab's SEEN count, and stamp REPORTED (epoch now) for done's
-    reading hold; a closed tab has nothing left to label. Any other failure
-    crashes: unlabelled, a rerun returns the same report again."""
-    labelled = hc("label", terminal, f"{SEEN}={count}", f"{REPORTED}={int(time.time())}")
+    """Label the tab's SEEN count; a closed tab has nothing left to label. Any
+    other failure crashes: unlabelled, a rerun returns the same report again."""
+    labelled = hc("label", terminal, f"{SEEN}={count}")
     if "error" in labelled and labelled["error"]["kind"] != "not_found":
         raise RuntimeError(labelled["error"])
 
 
-def focused_terminals():
-    """The pane the visible Herdr window focuses ('adopt:p:t11'), from
-    view.json's spaces[active] window: the tab the user is reading now. A
-    background window's focused pane does not count, and an unreadable view
-    (herdr down) counts as no focus at all: done proceeds, its cap guarding."""
+def focused_terminal():
+    """The terminal the visible Herdr window focuses: view.json's
+    spaces[active] window, its focused pane 'adopt:p:t11' -> 't11'. A
+    background window's focused pane does not count; None when nothing is
+    focused or the view can't be read (herdr down, an odd shape)."""
     try:
         with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
             view = json.load(f)
-        window = view.get("spaces", {}).get(view.get("active"))
-        focused = (view.get("tabs", {}).get(window) or {}).get("focused")
-    except (AttributeError, OSError, ValueError):
-        return set()
-    return {focused.rsplit(":", 1)[-1]} if focused else set()
+        return view["tabs"][view["spaces"][view["active"]]]["focused"].rsplit(":", 1)[-1]
+    except Exception:
+        return None
 
 
-def close_one(terminal, note=""):
-    """Close one terminal and print its one line: 'already closed' when it
-    is gone, or 'removed' when the close went fine (hc rm alone when it
-    already finished: kill would only error), the hc errors otherwise."""
-    get_json = hc("get", terminal)
-    if "error" in get_json:
-        if get_json["error"]["kind"] == "not_found":
-            print(f"{terminal}: already closed")
-            return
-        state = None
-    else:
-        state = get_json.get("state")
-    errors = [f"{command}: {err_text(result)}" for command in
-              (["rm"] if state == "finished" else ["kill", "rm"])
-              if "error" in (result := hc(command, terminal))]
-    print(f"{terminal}: " + ("; ".join(errors) if errors else f"removed{note}"))
-
-
-def protected_close(terminal, addresses, on, focus_deadline):
-    """Close one live reported tab, protecting the reading first. Labels are
-    re-read every pass, so a hold set any time — before or during the wait —
-    wins at once (its skip line prints and the tab stands). A fresh report
-    gets REPORT_GRACE from its stamp even unfocused, then a pane focused in
-    the visible Herdr window holds it until the focus moves or the
-    focus_deadline (FOCUS_WAIT_MAX out) closes it anyway. Machine tabs skip
-    the focus check: the view is this host's."""
-    noted = False
-    while True:
-        get_json = hc("get", terminal)
-        if "error" in get_json or get_json.get("state") != "live":
-            break  # gone or already finished: close_one's line says so
-        labels = get_json.get("labels") or {}
-        if labels.get(HOLD) == "1":
-            print(f"{terminal}: held (the user is reading it); skipped — it "
-                  f"closes when they close the tab")
-            return
-        if PROMPT_HOLD and prompt_holds(terminal):
-            print(f"{terminal}: 'hold' in its prompt line (the user is "
-                  f"reading); skipped — Esc clears it, a later done closes")
-            return
-        try:
-            # The stamp dates the wait's return, not the screen: a serial
-            # wait only ages the report, growing the grace, never shrinking it.
-            age = max(time.time() - float(labels[REPORTED]), 0.0)
-        except (KeyError, ValueError):
-            age = REPORT_GRACE  # no usable stamp: no grace owed
-        if age < REPORT_GRACE:
-            time.sleep(min(POLL, REPORT_GRACE - age))
-            continue
-        if on is None and focused_terminals() & addresses:
-            if not noted:
-                noted = True
-                print(f"{terminal}: focused in the visible window (the user "
-                      f"is reading the report); waiting for the focus to move",
-                      flush=True)
-            if time.monotonic() >= focus_deadline:
-                close_one(terminal, " (still focused; closed anyway)")
-                return
-            time.sleep(POLL)
-            continue
-        break
-    close_one(terminal, " (closed once the focus moved)" if noted else "")
-
-
-# The input-box line only — the whole draft text is 'hold'. opencode's ┃
-# opens every message line and Claude quotes with >, so a message line that
-# merely ends with hold must not count; the separator Claude draws between a
-# glyph and its text is a non-breaking space (\xa0).
-PROMPT_HOLD_RE = re.compile(r"^[ \t\xa0]*[❯>┃][ \t\xa0]*hold[ \t\xa0]*$", re.M)
-
-
-def prompt_holds(terminal):
-    """Whether the tab's input-box line reads an unsent 'hold': typed in the
-    prompt area (claude's ❯, opencode's ┃) instead of running hcs hold. It
-    stays on screen until Esc clears it, when a later done closes the tab; hc
-    may still deliver it once after its draft_wait, waking the finished child
-    in vain."""
-    try:
-        return PROMPT_HOLD_RE.search(hc_read(terminal, 8)) is not None
-    except Exception:  # any read failure (tab gone mid-call, hc trouble):
-        return False   # not prompt-held, and done carries on closing
-
-
-def holds(beads, on, value):
-    """Set HOLD=value on each bead's tab — '1' holds it (done skips it; the
-    user closes the tab when read, or `hcs release` releases it sooner), an
-    empty value releases it — and print one line per tab. No bead ids and no
-    --on: the reported host tabs of the active space (a hold), the held ones
-    (a release)."""
+def hold(beads, on):
+    """Label each bead's tab HOLD=1, one line each: done skips it until the
+    user closes it. No beads: the tab focused in the visible Herdr window (a
+    host view, so not with --on)."""
     if not beads:
-        beads = discovered(REPORTED if value else HOLD, on)
-        if not beads:
-            print("nothing to " + ("hold" if value else "release"))
+        if on:
+            raise SystemExit("a bare hold holds the host's focused tab; pass bead ids with --on")
+        focused = focused_terminal()
+        if not focused:
+            print("no focused tab to hold")
             return
+        beads = [focused]
     for bead in beads:
         terminal = address(bead, on)
-        labelled = hc("label", terminal, f"{HOLD}={value}")
+        labelled = hc("label", terminal, f"{HOLD}=1")
         if "error" in labelled:
-            if labelled["error"]["kind"] == "not_found":
-                print(f"{terminal}: no live tab")
-            else:
+            if labelled["error"]["kind"] != "not_found":
                 raise RuntimeError(labelled["error"])
+            print(f"{terminal}: no live tab")
         else:
-            print(f"{terminal}: {'held' if value else 'released'}"
-                  + (" (done skips it; close the tab when read, or `hcs release`)"
-                     if value else ""))
-
-
-def discovered(label, on):
-    """The live host tabs carrying this label in the active Herdr space: what
-    a bare hold holds, a bare release releases. Machine tabs stay out — hc
-    names them MACHINE/NAME, and a bare command runs on the host."""
-    if on:
-        raise SystemExit("bare hold and bare release run on the host; "
-                         "pass bead ids with --on")
-    try:
-        space_id = space()
-    except Exception as e:
-        print(f"cannot tell the active Herdr space ({e}); holding nothing",
-              file=sys.stderr)
-        return []
-    tabs = []
-    for terminal in hc("ls").get("terminals", []):
-        if terminal.get("state") != "live" or "/" in terminal.get("address", ""):
-            continue
-        name = terminal.get("name") or terminal.get("address")
-        get_json = hc("get", name)
-        labels = {} if "error" in get_json else (get_json.get("labels") or {})
-        if labels.get(label) and labels.get("herdr.space") == space_id:
-            tabs.append(name)
-    return tabs
+            print(f"{terminal}: held (done skips it; close the tab when read)")
 
 
 def finish(terminals, force=False, on=None):
-    """Close each terminal, one printed line per terminal (close_one). A tab
-    may be one the user is reading, reported or not: protected_close honors a
-    hold (`hcs hold`, set before or during) and an unsent 'hold' (with
-    prompt_hold on), and waits out a focus in the visible window until
-    FOCUS_WAIT_MAX (both the bead name and the tab's own address count; the
-    view names auto ids). Only a REPORTED stamp buys REPORT_GRACE. --force
-    closes regardless; tabs already finished or now gone close without any of
-    that, as before."""
-    focus_deadline = time.monotonic() + FOCUS_WAIT_MAX
+    """Close each terminal, one printed line each. Unless forced, live tabs
+    first get REPORT_GRACE (once per call) for the user to see a report and
+    hold it; then a held tab, or on the host the one focused in the visible
+    Herdr window, is skipped: the user is reading it. A finished tab gets hc
+    rm alone (kill would only error), a gone one prints 'already closed'."""
+    if not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
+        time.sleep(REPORT_GRACE)
     for terminal in terminals:
         get_json = hc("get", terminal)
-        if force or "error" in get_json or get_json.get("state") != "live":
-            close_one(terminal)
+        if "error" in get_json and get_json["error"]["kind"] == "not_found":
+            print(f"{terminal}: already closed")
             continue
-        addresses = {terminal, get_json.get("address") or terminal}
-        protected_close(terminal, addresses, on, focus_deadline)
+        state = get_json.get("state")
+        if state == "live" and not force:
+            if (get_json.get("labels") or {}).get(HOLD) == "1":
+                print(f"{terminal}: held (the user is reading it); skipped")
+                continue
+            focused = None if on else focused_terminal()
+            if focused and get_json.get("address") == focused:
+                print(f"{terminal}: focused (the user is reading it); skipped")
+                continue
+        errors = [f"{command}: {err_text(result)}" for command in
+                  (["rm"] if state == "finished" else ["kill", "rm"])
+                  if "error" in (result := hc(command, terminal))]
+        print(f"{terminal}: " + ("; ".join(errors) if errors else "removed"))
 
 
 # Run where the agent ran (here, or on the machine via hc exec): prints the
@@ -701,18 +563,14 @@ def parse_args(argv):
     resume_parser.add_argument("--session", help="session id to resume, instead of searching")
     resume_parser.add_argument("bead", help="the bead whose child to resume")
     hold_parser = subparsers.add_parser(
-        "hold", help="keep tabs open for the user to read (none: every "
-                     "reported host tab)")
+        "hold", help="keep tabs open for the user to read (none: the focused tab)")
     hold_parser.add_argument("--on", metavar="MACHINE", help="the machine the children ran on")
     hold_parser.add_argument("beads", nargs="*", help="beads to hold")
-    release_parser = subparsers.add_parser("release", help="undo a hold")
-    release_parser.add_argument("--on", metavar="MACHINE", help="the machine the children ran on")
-    release_parser.add_argument("beads", nargs="*", help="beads to release (none: every held host tab)")
     done_parser = subparsers.add_parser("done", help="kill and remove each bead's terminal")
     done_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     done_parser.add_argument(
         "--force", action="store_true",
-        help="close held tabs too, and skip the grace and the focused-pane wait")
+        help="close held and focused tabs too, with no grace")
     done_parser.add_argument("beads", nargs="+", help="beads to finish")
     return parser.parse_args(argv)
 
@@ -730,8 +588,8 @@ def main(argv):
         return 1 if "resume failed" in outcome else 0
     elif args.cmd == "wait":
         wait([address(bead, args.on) for bead in beads])
-    elif args.cmd in ("hold", "release"):
-        holds(beads, args.on, "1" if args.cmd == "hold" else "")
+    elif args.cmd == "hold":
+        hold(beads, args.on)
     else:
         finish([address(bead, args.on) for bead in beads], args.force, args.on)
     return 0

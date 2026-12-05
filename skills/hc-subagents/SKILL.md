@@ -19,7 +19,7 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 is working on something sensitive and wants agents confined to it. So when
 one is up for this project, every subagent runs in it, with `--on <machine>`
 on **every subcommand** that touches tabs — `launch`, `wait`, `resume`,
-`hold`, `release` and `done` (hc finds a machine's terminals only as
+`hold` and `done` (hc finds a machine's terminals only as
 `<machine>/<bead>`, never by bare name). Never launch on the host instead:
 
 - **Not even when it is easier or a VM launch fails.** If the VM child can't
@@ -82,21 +82,12 @@ Everything below is the same with `--on <machine>` added.
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.
 4. **Close:** `hcs done [--on <machine>] [--force] <bead>...` (this kills the terminal and
-   removes it). Run it in the **foreground**, with a shell timeout above `focus_wait_max`
-   (`timeout: 600000` under ECA): a reported tab is protected — it first gets `report_grace`
-   (10 s) to be noticed, a held one (`hcs hold <bead>...`, set any time; a bare `hcs hold`
-   holds every reported host tab) is skipped — a `<bead>: held (the user is reading it);
-   skipped` line is not an error — and a pane focused in the visible Herdr window is waited
-   out, at most `focus_wait_max` (5 min) for the whole call. The user closes a held tab when
-   done reading; `hcs release <bead>` unholds; when they say "wait, I'm reading" in the chat,
-   run `hcs hold <bead>` yourself (with `--on` in a VM: VM tabs get no focus protection).
-   While `hcs done` runs, a planner can't hold anything: the protections it sees are only the
-   focus wait, the user's own shell `hcs hold`, and (`prompt_hold: true`) a typed hold — and a
-   `hcs done` killed by the caller's timeout leaves the tab standing, so hold it, then rerun.
-   With `prompt_hold: true` in hcs.json (off by default), typing `hold` unsent in a tab's
-   input area holds it the same way; Esc (backspace under opencode) clears it. Never rerun `hcs done --force` to clear
-   a held tab: that kills it under their eyes. Tabs that never reported skip
-   the grace but keep the same protections.
+   removes it). It first waits `report_grace` (10 s, `hcs.json`) so the user can see a
+   report, then skips a held tab and the tab focused in the visible Herdr window: the user
+   is reading it. A `<bead>: held …; skipped` or `focused …; skipped` line is not an error;
+   the user closes that tab. When they say "wait, I'm reading", run `hcs hold <bead>`
+   (a bare `hcs hold` holds the focused tab). Never use `--force` on a skipped tab: that
+   kills it under their eyes. VM tabs (`--on`) are never skipped for focus; hold them.
 
 ## Steering
 
