@@ -5,6 +5,8 @@
                      start one tab each
   hcs wait [--on MACHINE] BEAD...   block on each bead in turn until it posts a
                      new 'REPORT: done — ...' or its tab closes
+  hcs resume [--on MACHINE] [--cwd DIR] [--agent A] [--session ID] BEAD
+                     relaunch a closed child on its agent's own session
   hcs done [--on MACHINE] BEAD...   kill and remove their terminals
 
 --on runs the children on another hc machine (see `hc machine ls`), such as a
@@ -17,12 +19,13 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
 
 # agent -> hc template (a .md file beside this script)
-TEMPLATES = {"claude": "subagent", "opencode": "subagent-opencode"}
+TEMPLATES = {"claude": "subagent", "claude-opus": "subagent-opus", "opencode": "subagent-opencode"}
 # agent -> ready-prompt text; agents hc can't deliver a first message to:
 # hc run doesn't send their task, so hcs sends it itself once the text shows,
 # and hcs wait polls their screen faster (hc never reports their turn ends)
@@ -356,6 +359,101 @@ def finish(terminals):
         print(f"{terminal}: " + ("; ".join(errors) if errors else "removed"))
 
 
+# Run where the agent ran (here, or on the machine via hc exec): prints the
+# newest Claude session id of this cwd whose first message is a subagent task
+# for the bead (the protocol, then a line '<bead>: <title>'); exit 1 if none.
+# Claude names a cwd's session folder after the cwd with non-alphanumerics -> '-'.
+FIND_CLAUDE_SESSION = r'''
+import glob, json, os, re, sys
+cwd, bead = sys.argv[1:3]
+folder = os.path.expanduser("~/.claude/projects/" + re.sub(r"[^A-Za-z0-9]", "-", cwd))
+task_line = re.compile(r"(?m)^\s*" + re.escape(bead) + r"(:|\s*$)")
+for path in sorted(glob.glob(folder + "/*.jsonl"), key=os.path.getmtime, reverse=True):
+    with open(path) as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("type") != "user":
+                continue
+            content = entry["message"]["content"]
+            if not isinstance(content, str):
+                content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+            if "You are a subagent" in content and task_line.search(content):
+                print(os.path.basename(path)[:-len(".jsonl")])
+                sys.exit(0)
+            break  # only a session's first message says whose task it is
+sys.exit(1)
+'''
+# agent -> the flag that resumes a session id
+RESUME_FLAG = {"claude": "--resume", "claude-opus": "--resume", "opencode": "--session"}
+
+
+def run_where(on, cwd, argv):
+    """Run argv in cwd on this host, or on machine `on` through hc exec."""
+    if on:
+        return subprocess.run(["hc", "exec", "--on", on, "--cwd", cwd, *argv],
+                              capture_output=True, text=True)
+    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+
+
+def find_session(agent, bead, cwd, on):
+    """(session id, None) of the bead's newest session, or (None, why not)."""
+    if agent == "opencode":
+        # Titles are model-written ('Bead sk-nje subagent task'): they carry
+        # the bead id, but not in a fixed shape.
+        out = run_where(on, cwd, ["opencode", "session", "list", "--format", "json"])
+        if out.returncode != 0:
+            return None, f"opencode session list failed: {out.stderr.strip()}"
+        named = re.compile(rf"(?<![\w.-]){re.escape(bead)}(?![\w-]|\.\w)")
+        sessions = [s for s in json.loads(out.stdout) if named.search(s["title"])]
+        if not sessions:
+            return None, f"no opencode session titled with {bead} in {cwd}"
+        return max(sessions, key=lambda s: s["updated"])["id"], None
+    out = run_where(on, cwd, ["python3", "-c", FIND_CLAUDE_SESSION, cwd, bead])
+    if out.returncode == 0:
+        return out.stdout.strip(), None
+    if out.returncode == 1:
+        return None, f"no claude session for {bead} in {cwd}"
+    return None, f"session search failed: {out.stderr.strip()}"
+
+
+def template_command(name):
+    """The program and flags of a template's 'command:' frontmatter line."""
+    with open(template_src(name)) as f:
+        for line in f.read().split("\n---\n", 1)[0].splitlines():
+            if line.startswith("command:"):
+                return shlex.split(line[len("command:"):])
+    raise RuntimeError(f"template {name} has no command:")
+
+
+def resume(bead, cwd, agent, on, session):
+    """Relaunch a closed child in a new tab on its agent's own session; returns
+    its one-line outcome. cwd must be the one the child ran in."""
+    terminal = address(bead, on)
+    old = hc("get", terminal)
+    if "error" not in old:
+        if old.get("state") == "live":
+            return f"{bead}: resume failed: its terminal is still live ({terminal})"
+        if "error" in (removed := hc("rm", terminal)):
+            return f"{bead}: resume failed: cannot remove old terminal: {err_text(removed)}"
+    elif old["error"]["kind"] != "not_found":
+        return f"{bead}: resume failed: {err_text(old)}"
+    if not session:
+        session, why_not = find_session(agent, bead, cwd, on)
+        if not session:
+            return f"{bead}: resume failed: {why_not} (pass --session)"
+    command = [*template_command(TEMPLATES[agent]), RESUME_FLAG[agent], session]
+    run = hc("run", "--bg", *(["--on", on] if on else []), "--name", bead, "--cwd", cwd,
+             "--label", f"herdr.space={space()}", "--label", f"herdr.tab=tab-{bead}", *command)
+    if "error" in run:
+        return f"{bead}: resume failed: {err_text(run)}"
+    return (f"{bead}: resumed {run.get('address')} ({agent} session {session}); "
+            f"no protocol is resent: `hc send {terminal} '<follow-up, ending with a "
+            f"new REPORT: done line>'`, then `hcs wait`")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="hcs", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -373,6 +471,16 @@ def parse_args(argv):
     wait_parser = subparsers.add_parser("wait", help="wait beads serially; one output line each")
     wait_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     wait_parser.add_argument("beads", nargs="+", help="beads to wait for, in order")
+    resume_parser = subparsers.add_parser(
+        "resume", help="relaunch a closed child in a new tab, on its agent's own session")
+    resume_parser.add_argument("--on", metavar="MACHINE", help="the machine the child ran on")
+    resume_parser.add_argument(
+        "--cwd", default=os.getcwd(), type=os.path.abspath,
+        help="the directory the child ran in (a path on the machine with --on)")
+    resume_parser.add_argument("--agent", default="claude", choices=list(TEMPLATES),
+                               help="the agent the child ran (default: claude)")
+    resume_parser.add_argument("--session", help="session id to resume, instead of searching")
+    resume_parser.add_argument("bead", help="the bead whose child to resume")
     done_parser = subparsers.add_parser("done", help="kill and remove each bead's terminal")
     done_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     done_parser.add_argument("beads", nargs="+", help="beads to finish")
@@ -382,9 +490,13 @@ def parse_args(argv):
 def main(argv):
     sys.stdout.reconfigure(line_buffering=True)  # a caller's timeout can kill us any time
     args = parse_args(argv[1:])
-    beads = list(dict.fromkeys(args.beads))
+    beads = list(dict.fromkeys(getattr(args, "beads", [])))
     if args.cmd == "launch":
         launch(beads, args.cwd, args.agent, args.on)
+    elif args.cmd == "resume":
+        outcome = resume(args.bead, args.cwd, args.agent, args.on, args.session)
+        print(outcome)
+        return 1 if "resume failed" in outcome else 0
     elif args.cmd == "wait":
         wait([address(bead, args.on) for bead in beads])
     else:

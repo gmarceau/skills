@@ -109,3 +109,14 @@ hcs wait <bead>
 - If the task changes, update the bead, then
   `hc send <bead> 'bead <id> was updated; re-read it'`.
 - To stop the current turn: `hc interrupt <bead>`.
+
+## After `tab closed`
+
+The user sometimes closes a tab by hand, so a tab that disappears with the
+`REPORT:` already on the bead is not a mystery: `bd show <bead>`, and if the
+bead is finished, you are done. To continue a child whose tab is gone (`hc
+send` can't reach it), run `hcs resume [--on <machine>] [--agent opencode]
+<bead>` in the repo the child ran in: it reopens the agent's own session
+(`claude --resume`, `opencode --session`) in a new tab. Then `hc send` the
+follow-up, asking for a new REPORT line, and `hcs wait`. Details, and doing
+it by hand: "Resuming a closed child" in `reference.md`.

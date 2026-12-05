@@ -24,7 +24,7 @@ something `hcs` doesn't cover.
   opencode's `Ask anything` prompt and sends the body plus the bead id and
   title itself (the same message hc sends the other agents).
 - `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `wait`, `read`,
-  `get`, `kill` and `rm`. It isn't called `sa`, because that
+  `get`, `kill` and `rm`, plus `resume` (see below). It isn't called `sa`, because that
   name would shadow `/usr/sbin/sa`.
 
 ## Why it is done this way
@@ -120,6 +120,68 @@ message).
   no tab at all gets 5 s of grace, re-checked every second (one `no tab yet`
   note on stderr) before this line: the wait may have run before or beside
   its launch.
+
+## Resuming a closed child
+
+Use this when `hcs wait` printed `tab closed` and the child's bead isn't
+finished, or you have a follow-up for a child whose tab is gone. The user
+sometimes closes a tab by hand; one that vanishes after the `REPORT:` is on the
+bead needs nothing (`bd show <bead>`). `hc send` can't reach a gone terminal,
+so resume the agent's own session in a new tab:
+
+```sh
+hcs resume [--on <machine>] [--cwd <repo>] [--agent claude|claude-opus|opencode] [--session <id>] <bead>
+hc send <bead> 'Resumed after your tab closed. <what to do>. Then end your
+message with a new line: REPORT: done — <summary>'   # in a VM: <machine>/<bead>
+hcs wait [--on <machine>] <bead>
+```
+
+`hcs resume` does what the steps below do by hand. It takes one bead, with the
+same `--cwd` (default: the current directory) and `--agent` (default claude;
+`claude-opus` for a child from `subagent-opus`) as its launch. It refuses when
+the old terminal is still live, removes a finished one, finds the session,
+and starts `<the template's command> --resume|--session <id>` in a tab
+labelled like `launch`'s. It prints one line and exits 1 on failure; when it
+finds no session, pass `--session`. It sends nothing: the protocol isn't
+resent on resume, so restate what matters in the follow-up, including the new
+REPORT line.
+
+1. **Free the name.** `hc get <bead>`; if the old terminal is still listed
+   (state `finished`), `hc rm <bead>`. In a VM, address it `<machine>/<bead>`
+   and add `--on <machine>` to the `hc run` below.
+2. **Find the session id.** Work from the repo the child ran in (its `--cwd`).
+   - claude: sessions are `<session-id>.jsonl` files in
+     `~/.claude/projects/<cwd with every non-alphanumeric replaced by ->/`.
+     The right one's first user message is the protocol followed by the bead
+     id on its own line (`<bead>` or `<bead>: <title>`); other sessions in
+     that folder may mention the bead without being its child. Newest match.
+     The id is the filename without `.jsonl`.
+   - opencode: `opencode session list` in the repo (newest first; id `ses_…`).
+     The title is model-written and mentions the bead (`Bead sk-nje subagent
+     task`, `sk-4kh bead task`); `hcs resume` takes the newest title that
+     names the bead, as a whole word.
+   In a VM, `hcs resume` runs the search there with `hc exec --on` (claude's
+   needs `python3` on the machine).
+3. **Relaunch in a visible tab**, with the template's own flags plus the
+   resume flag:
+
+   ```sh
+   hc run --bg --name <bead> --cwd <repo> \
+     --label herdr.space=<space> --label herdr.tab=tab-<bead> \
+     claude --permission-mode auto --resume <session-id>
+   # opencode instead: opencode --auto --session <ses_…>
+   ```
+
+   `<space>` comes from `~/.config/herdr-app/view.json`, as in "Why it is done
+   this way". Add `--model opus` if the child came from `subagent-opus`.
+   `claude --continue` / `opencode --continue` (`-c`) pick the directory's
+   most recent session instead of an id; use them only when no other session
+   ran there since. Don't fork (`--fork-session`, `--fork`): that starts a new
+   session.
+4. **Send the follow-up and wait**, as above. The relaunched tab's
+   `hcs.seen` label starts at 0 and the resumed screen may still show the old
+   `REPORT: done`, so `hcs wait` can return at once on it. Check with `hc read
+   <bead>` that the report is the new one.
 
 ## Planner inside herdr-core
 
