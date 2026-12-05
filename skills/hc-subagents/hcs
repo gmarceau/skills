@@ -80,9 +80,13 @@ def apply_config():
     try:
         with open(path) as f:
             values = json.load(f)
+        items = values.items()
     except FileNotFoundError:
         return
-    for key, value in values.items():
+    except (ValueError, AttributeError) as e:  # bad JSON, not an object
+        print(f"hcs.json ignored ({e})", file=sys.stderr)
+        return
+    for key, value in items:
         if key in SETTINGS and type(value) is type(globals()[key.upper()]):
             globals()[key.upper()] = value
         else:
@@ -377,32 +381,34 @@ def mark_seen(terminal, count):
 
 
 def focused_terminal():
-    """The terminal the visible Herdr window focuses: view.json's
-    spaces[active] window, its focused pane 'adopt:p:t11' -> 't11'. A
-    background window's focused pane does not count; None when nothing is
-    focused or the view can't be read (herdr down, an odd shape)."""
+    """The hc address of the terminal the visible Herdr window focuses:
+    view.json's spaces[active] window, its focused pane 'adopt:p:t11' ->
+    't11'. Herdr prefixes another machine's ids with 'MACHINE/'
+    ('vm/adopt:p:t3' -> 'vm/t3'; unverified with a VM up). A background
+    window's focused pane does not count; None when nothing is focused or
+    the view can't be read (herdr down, an odd shape)."""
     try:
         with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
             view = json.load(f)
-        return view["tabs"][view["spaces"][view["active"]]]["focused"].rsplit(":", 1)[-1]
+        prefix, adopted, pane = view["tabs"][view["spaces"][view["active"]]]["focused"] \
+            .partition("adopt:p:")
+        return prefix + pane if adopted else prefix
     except Exception:
         return None
 
 
 def hold(beads, on):
     """Label each bead's tab HOLD=1, one line each: done skips it until the
-    user closes it. No beads: the tab focused in the visible Herdr window (a
-    host view, so not with --on)."""
-    if not beads:
-        if on:
-            raise SystemExit("a bare hold holds the host's focused tab; pass bead ids with --on")
-        focused = focused_terminal()
-        if not focused:
-            print("no focused tab to hold")
-            return
-        beads = [focused]
-    for bead in beads:
-        terminal = address(bead, on)
+    user closes it. No beads: the tab focused in the visible Herdr window,
+    unless that is the caller's own (a planner or shell inside Herdr)."""
+    terminals = [address(bead, on) for bead in beads] or [focused_terminal()]
+    if terminals == [None]:
+        print("no focused tab to hold")
+        return
+    if not beads and terminals[0] == os.environ.get("HC_TERMINAL_ID"):
+        print("the focused tab is this one; pass the bead id to hold")
+        return
+    for terminal in terminals:
         labelled = hc("label", terminal, f"{HOLD}=1")
         if "error" in labelled:
             if labelled["error"]["kind"] != "not_found":
@@ -412,12 +418,11 @@ def hold(beads, on):
             print(f"{terminal}: held (done skips it; close the tab when read)")
 
 
-def finish(terminals, force=False, on=None):
+def finish(terminals, force=False):
     """Close each terminal, one printed line each. Unless forced, live tabs
     first get REPORT_GRACE (once per call) for the user to see a report and
-    hold it; then a held tab, or on the host the one focused in the visible
-    Herdr window, is skipped: the user is reading it. A finished tab gets hc
-    rm alone (kill would only error), a gone one prints 'already closed'."""
+    hold it; then a held tab, or the one focused in the visible Herdr window,
+    is skipped: the user is reading it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
     if not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
         time.sleep(REPORT_GRACE)
     for terminal in terminals:
@@ -430,8 +435,10 @@ def finish(terminals, force=False, on=None):
             if (get_json.get("labels") or {}).get(HOLD) == "1":
                 print(f"{terminal}: held (the user is reading it); skipped")
                 continue
-            focused = None if on else focused_terminal()
-            if focused and get_json.get("address") == focused:
+            here = get_json.get("address") or ""
+            if "/" in terminal and "/" not in here:  # a machine tab: the view prefixes it
+                here = f"{terminal.split('/')[0]}/{here}"
+            if here == focused_terminal():
                 print(f"{terminal}: focused (the user is reading it); skipped")
                 continue
         errors = [f"{command}: {err_text(result)}" for command in
@@ -591,7 +598,7 @@ def main(argv):
     elif args.cmd == "hold":
         hold(beads, args.on)
     else:
-        finish([address(bead, args.on) for bead in beads], args.force, args.on)
+        finish([address(bead, args.on) for bead in beads], args.force)
     return 0
 
 

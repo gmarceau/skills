@@ -47,8 +47,11 @@ something `hcs` doesn't cover.
   `REPORT_GRACE` (10 s) once so the user can see a report and react, then
   skips a tab labelled `hcs.hold=1` and the tab focused in *the visible Herdr
   window* (`view.json`: `spaces[active]` is the window, its `focused`
-  `adopt:p:<terminal>` the pane). A skipped tab stays until the user closes it.
-  VM tabs get no focus check: the view is the host's. The timing knobs come
+  `adopt:p:<terminal>` the pane; VM tabs show in the same view, their ids
+  prefixed `<machine>/` per Herdr's docs — unverified with a VM up). A bare
+  `hcs hold` labels that focused tab, refusing the caller's own
+  (`HC_TERMINAL_ID`). A skipped
+  tab stays until the user closes it. The timing knobs come
   from `hcs.json` beside the script (lowercase constant names; a wrong type
   or an unknown key warns and is ignored).
 - **`hc wait` handles turns.** A template launch counts as working until the
