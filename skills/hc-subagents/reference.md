@@ -23,8 +23,9 @@ something `hcs` doesn't cover.
   2026). If hc reports the first message unsent, `hcs launch` waits for
   opencode's `Ask anything` prompt and sends the body plus the bead id and
   title itself (the same message hc sends the other agents).
-- `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `wait`, `read`,
-  `get`, `kill` and `rm`, plus `resume` (see below). It isn't called `sa`, because that
+- `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `ls`, `wait`,
+  `read`, `get`, `label`, `kill` and `rm`, and adds `hold`, `release` and
+  `resume` (see below). It isn't called `sa`, because that
   name would shadow `/usr/sbin/sa`.
 
 ## Why it is done this way
@@ -41,6 +42,19 @@ something `hcs` doesn't cover.
 - **The wait runs in the foreground.** In ECA, a background job's completion is
   only reported when the user next sends a message.
 - **No `--rm`.** The tab would vanish on kill, before its output could be read.
+- **The user reads a report right when it lands, sometimes.** So `mark_seen`
+  stamps `hcs.reported=<epoch>` beside `hcs.seen`, and `hcs done` is polite
+  about reported tabs: it skips one held with `hcs hold <bead>...` (a bare
+  `hcs hold` holds every reported host tab; `hcs release` unholds; the user
+  closing the tab works too, and sheds both labels) — printing
+  `<bead>: held …; skipped`, never an error — and waits out one whose pane is
+  the focused one of a Herdr window, read from `view.json`'s `tabs`
+  (`focused: 'adopt:p:<terminal>'`), at most `focus_wait_max` seconds for the
+  whole call, then closes anyway. Never-reported tabs (stuck children) close
+  at once. The timing knobs — `check_in`, `poll`, `focus_wait_max`, … — come
+  from the flat `hcs.json` beside the script; a missing key or file keeps the
+  built-in default. Machine tabs are outside the view (it is the host's): for
+  a VM child, the user holds.
 - **`hc wait` handles turns.** A template launch counts as working until the
   turn advances past the task's delivery. After an `hc send` from the same
   caller, `hc wait` waits for the turn that send started. Both were tested from

@@ -18,9 +18,9 @@ If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hc
 `bin/herdr-smolvm` booted and registered. A VM is up only because the user
 is working on something sensitive and wants agents confined to it. So when
 one is up for this project, every subagent runs in it, with `--on <machine>`
-on **all three** of `launch`, `wait` and `done` (hc finds a machine's
-terminals only as `<machine>/<bead>`, never by bare name). Never launch on the
-host instead:
+on **every subcommand** that touches tabs — `launch`, `wait`, `resume`,
+`hold`, `release` and `done` (hc finds a machine's terminals only as
+`<machine>/<bead>`, never by bare name). Never launch on the host instead:
 
 - **Not even when it is easier or a VM launch fails.** If the VM child can't
   start or is stuck (for example claude shows `Not logged in`), tell the user
@@ -81,8 +81,14 @@ Everything below is the same with `--on <machine>` added.
    You never handle a stuck child: the user answers it in its tab, or closes
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.
-4. **Close:** `hcs done [--on <machine>] <bead>...` (this kills the terminal and removes it).
-   Leave a tab open only if the user asks.
+4. **Close:** `hcs done [--on <machine>] [--force] <bead>...` (this kills the terminal and
+   removes it). A tab the user may be reading stands: one they held — `hcs hold <bead>...`,
+   or a bare `hcs hold` for every reported host tab — prints
+   `<bead>: held (the user is reading it); skipped`, which is not an error, and one whose pane
+   is focused in a Herdr window is waited out first (at most `focus_wait_max`, 5 min, then
+   closed anyway). The user closes a held tab when done reading; `hcs release <bead>` unholds.
+   Never rerun `hcs done --force` to clear a held tab: that kills it under their eyes. Tabs
+   that never reported (stuck, errored) close at once, as before.
 
 ## Steering
 

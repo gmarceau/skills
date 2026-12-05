@@ -1,0 +1,8 @@
+{
+  "check_in": 60,
+  "check_in_blind": 10,
+  "poll": 5,
+  "grace": 5,
+  "grace_retry": 1,
+  "focus_wait_max": 300
+}
