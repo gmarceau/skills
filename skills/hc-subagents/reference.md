@@ -43,24 +43,28 @@ something `hcs` doesn't cover.
   only reported when the user next sends a message.
 - **No `--rm`.** The tab would vanish on kill, before its output could be read.
 - **The user reads a report right when it lands, sometimes.** So `mark_seen`
-  stamps `hcs.reported=<epoch>` beside `hcs.seen`, and `hcs done` is polite
-  about reported tabs: it skips one held with `hcs hold <bead>...` (a bare
-  `hcs hold` holds every reported host tab; `hcs release` unholds; the user
-  closing the tab works too, and sheds both labels) — printing
-  `<bead>: held …; skipped`, never an error — and waits out one whose pane is
-  the focused one of a Herdr window, read from `view.json`'s `tabs`
-  (`focused: 'adopt:p:<terminal>'`), at most `focus_wait_max` seconds for the
-  whole call, then closes anyway. Never-reported tabs (stuck children) close
-  at once. The timing knobs — `check_in`, `poll`, `focus_wait_max`, … — come
-  from the flat `hcs.json` beside the script; a missing key or file keeps the
-  built-in default. `prompt_hold: true` (off by default) makes done also skip
-  a tab whose prompt line (claude's `❯`, opencode's `┃`) reads an unsent
-  `hold` — the user typed it in the input area they are reading instead of
-  running hcs hold; it stays on screen until Esc, when a later done closes,
-  and hc may still deliver it once after its draft_wait (the finished child
-  wakes for nothing).
-  Machine tabs are outside the view (it is the host's): for
-  a VM child, the user holds.
+  stamps `hcs.reported=<epoch>` beside `hcs.seen`, and `hcs done` protects
+  reported tabs (`protected_close`): labels are re-read every pass, so a
+  hold — `hcs hold <bead>...` (a bare `hcs hold` holds every reported host
+  tab), `hcs release` unholds, or the user closing the tab — wins whenever it
+  lands, and skipping prints `<bead>: held …; skipped`, never an error. A
+  fresh report also gets `REPORT_GRACE` (10 s) before anything may close it,
+  so the user can switch over; a pane focused in *the visible Herdr window*
+  (`view.json`: `spaces[active]` is the window, its `focused`
+  `adopt:p:<terminal>` the pane; a background window does not count) holds
+  the tab until the focus moves or `FOCUS_WAIT_MAX` (300 s) closes it anyway.
+  Finished or gone tabs close (`rm` alone / `already closed`) with none of
+  the protection; never-reported tabs keep every protection but the grace. The knobs (`check_in`, `poll`, `report_grace`,
+  `focus_wait_max`, …) come from the flat `hcs.json` beside the script: keys
+  name the module constants (lowercase), a value's type must match its
+  default's (`prompt_hold` a bool), an unknown key keeps the default, an
+  unreadable file warns once and the builtins stand. `FOCUS_WAIT_MAX` is one
+  pool for the whole call: run done with a caller timeout above it. With
+  `prompt_hold: true`, the input-box line (claude `❯` / opencode `┃`, the
+  *whole* draft text `hold`) skips the tab too — Esc clears it; hc's
+  draft_wait may still deliver it once, waking the finished child in vain.
+  On a machine (`--on`), tabs get no focus protection: the view is the
+  host's — hold them instead.
 - **`hc wait` handles turns.** A template launch counts as working until the
   turn advances past the task's delivery. After an `hc send` from the same
   caller, `hc wait` waits for the turn that send started. Both were tested from

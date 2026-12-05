@@ -4,6 +4,7 @@
   "poll": 5,
   "grace": 5,
   "grace_retry": 1,
+  "report_grace": 10,
   "focus_wait_max": 300,
   "prompt_hold": false
 }

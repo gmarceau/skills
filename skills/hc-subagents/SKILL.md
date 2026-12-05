@@ -82,15 +82,18 @@ Everything below is the same with `--on <machine>` added.
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.
 4. **Close:** `hcs done [--on <machine>] [--force] <bead>...` (this kills the terminal and
-   removes it). A tab the user may be reading stands: one they held — `hcs hold <bead>...`,
-   or a bare `hcs hold` for every reported host tab — prints
-   `<bead>: held (the user is reading it); skipped`, which is not an error, and one whose pane
-   is focused in a Herdr window is waited out first (at most `focus_wait_max`, 5 min, then
-   closed anyway). The user closes a held tab when done reading; `hcs release <bead>` unholds.
-   With `prompt_hold: on` in hcs.json (off by default), typing `hold` unsent in a tab's input
-   area holds it the same way; Esc clears it, and a later `hcs done` closes.
-   Never rerun `hcs done --force` to clear a held tab: that kills it under their eyes. Tabs
-   that never reported (stuck, errored) close at once, as before.
+   removes it). Run it in the **foreground**, with a shell timeout above `focus_wait_max`
+   (`timeout: 600000` under ECA): a reported tab is protected — it first gets `report_grace`
+   (10 s) to be noticed, a held one (`hcs hold <bead>...`, set any time; a bare `hcs hold`
+   holds every reported host tab) is skipped — a `<bead>: held (the user is reading it);
+   skipped` line is not an error — and a pane focused in the visible Herdr window is waited
+   out, at most `focus_wait_max` (5 min) for the whole call. The user closes a held tab when
+   done reading; `hcs release <bead>` unholds; when they say "wait, I'm reading" in the chat,
+   run `hcs hold <bead>` yourself (with `--on` in a VM: VM tabs get no focus protection).
+   With `prompt_hold: true` in hcs.json (off by default), typing `hold` unsent in a tab's
+   input area holds it the same way; Esc clears it. Never rerun `hcs done --force` to clear
+   a held tab: that kills it under their eyes. Tabs that never reported skip
+   the grace but keep the same protections.
 
 ## Steering
 
