@@ -1,0 +1,3 @@
+[submodule "agent-profile"]
+	path = agent-profile
+	url = git@github.com:gmarceau/agent-profile.git
