@@ -17,7 +17,8 @@ finds a machine's terminals only as MACHINE/NAME, never by bare name.
 
 Children ask the user in their tab when stuck; they write REPORT: only when
 done. done first gives live tabs report_grace, then skips held and focused
-ones (the user is reading); --force closes regardless.
+ones (the user is reading); --force drops the grace and the focus skip, never
+the hold.
 """
 import argparse
 import json
@@ -433,9 +434,9 @@ def hold(beads, on):
 def finish(terminals, force=False):
     """Close each terminal, one printed line each. Unless forced, live tabs
     first get REPORT_GRACE (once per call) for the user to see a report and
-    hold it, ending early once the user has closed every live one; then a held
-    tab, or the one focused in the visible Herdr window, is skipped: the user
-    is reading it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
+    hold it, ending early once the user has closed every live one, and the
+    one focused in the visible Herdr window is skipped. A held tab is skipped
+    even when forced: the user asked for it, only they close it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
     deadline = time.monotonic() + REPORT_GRACE
     while not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
         if time.monotonic() >= deadline:
@@ -447,10 +448,10 @@ def finish(terminals, force=False):
             print(f"{terminal}: already closed")
             continue
         state = get_json.get("state")
+        if state == "live" and (get_json.get("labels") or {}).get(HOLD) == "1":  # even forced
+            print(f"{terminal}: held (the user is reading it); skipped")
+            continue
         if state == "live" and not force:
-            if (get_json.get("labels") or {}).get(HOLD) == "1":
-                print(f"{terminal}: held (the user is reading it); skipped")
-                continue
             here = get_json.get("address") or ""
             if "/" in terminal and "/" not in here:  # a machine tab: the view prefixes it
                 here = f"{terminal.split('/')[0]}/{here}"
@@ -593,7 +594,7 @@ def parse_args(argv):
     done_parser.add_argument("--on", metavar="MACHINE", help="the machine the children run on")
     done_parser.add_argument(
         "--force", action="store_true",
-        help="close held and focused tabs too, with no grace")
+        help="no grace, and close the focused tab too (a held tab still stays)")
     done_parser.add_argument("beads", nargs="+", help="beads to finish")
     return parser.parse_args(argv)
 

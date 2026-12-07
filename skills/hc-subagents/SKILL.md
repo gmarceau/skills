@@ -90,7 +90,8 @@ Everything below is the same with `--on <machine>` added.
    is reading it. A `<bead>: held …; skipped` or `focused …; skipped` line is not an error;
    the user closes that tab. When they say "wait, I'm reading", run `hcs hold <bead>`
    (a bare `hcs hold` holds the focused tab; typed in a child's tab, that tab). Never use `--force` on a skipped tab: that
-   kills it under their eyes.
+   kills it under their eyes (`--force` drops the grace and the focus skip; a held tab
+   stays even then, and only the user closes it).
 
 ## Steering
 

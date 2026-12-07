@@ -52,7 +52,8 @@ something `hcs` doesn't cover.
   `hcs hold` run inside a child's tab (`HC_TERMINAL_ID` names a tab with a
   name, e.g. the user's `! hcs hold` there) labels that tab; elsewhere it
   labels the focused tab, refusing the caller's own. A skipped
-  tab stays until the user closes it. The timing knobs come
+  tab stays until the user closes it. `--force` drops the grace and the focus
+  skip but never the hold: the hold is the user's own word, the rest guesses. The timing knobs come
   from `hcs.json` beside the script (lowercase constant names; a wrong type
   or an unknown key warns and is ignored).
 - **`hc wait` handles turns.** A template launch counts as working until the
