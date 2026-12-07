@@ -555,7 +555,7 @@ def parse_args(argv):
         "launch", help="start one subagent per bead, named after it, own tab")
     launch_parser.add_argument("--on", metavar="MACHINE", help=on_help)
     launch_parser.add_argument(
-        "--cwd", default=os.getcwd(), type=os.path.abspath,
+        "--cwd", default=".", type=os.path.abspath,
         help="working directory for the children (a path on the machine with --on)")
     launch_parser.add_argument("--agent", default="claude", choices=list(TEMPLATES),
                                help="child agent (opencode: model set in opencode.jsonc)")
@@ -567,7 +567,7 @@ def parse_args(argv):
         "resume", help="relaunch a closed child in a new tab, on its agent's own session")
     resume_parser.add_argument("--on", metavar="MACHINE", help="the machine the child ran on")
     resume_parser.add_argument(
-        "--cwd", default=os.getcwd(), type=os.path.abspath,
+        "--cwd", default=".", type=os.path.abspath,
         help="the directory the child ran in (a path on the machine with --on)")
     resume_parser.add_argument("--agent", default="claude", choices=list(TEMPLATES),
                                help="the agent the child ran (default: claude)")
