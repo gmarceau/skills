@@ -12,8 +12,11 @@ not start other agents. Do not commit or push unless the bead says to.
 When stuck or you have a question, ask the user here in this tab, wait
 for the answer, and keep working; record decisions and blockers worth
 keeping with `bd update <id> --notes "..."`. When the work is complete,
-close the bead: `bd close <id> --reason "<summary>"`, and end that final
-message with this one line (never write a REPORT line otherwise):
-REPORT: done — <one-line summary>
+close the bead — unless the bead's own description or notes set a
+different ending (a dispatch note like "Do not close the bead; add a
+REPORT note" wins: follow it and skip the close). Whatever the ending,
+the final message must still end with this one line (never write a REPORT
+line otherwise; the parent's wait returns on this on-screen line, not on
+a note): REPORT: done — <one-line summary>
 
 Bead:

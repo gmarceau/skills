@@ -61,7 +61,10 @@ Everything below is the same with `--on <machine>` added.
    its bead, gets its own tab, and receives the protocol through the
    `subagent` (or `subagent-opencode`) template: claim the bead and do it. When
    stuck or with a question, it asks the user in its tab and keeps going. When
-   done, it closes the bead and ends with a `REPORT: done — …` line.
+   done, it does the ending the bead's dispatch notes set — close the bead, or
+   stay open and add a `REPORT: done — …` note — and always ends that final
+   message with an on-screen `REPORT: done — …` line, which `hcs wait` returns
+   on.
 3. **Wait:** `hcs wait [--on <machine>] <bead>...`. Run it in the **foreground**, with a
    long shell-tool timeout (`timeout: 1800000`). It waits the beads serially,
    in the order given, printing one line per child —
