@@ -403,15 +403,23 @@ def focused_terminal():
 
 def hold(beads, on):
     """Label each bead's tab HOLD=1, one line each: done skips it until the
-    user closes it. No beads: the tab focused in the visible Herdr window,
-    unless that is the caller's own (a planner or shell inside Herdr)."""
-    terminals = [address(bead, on) for bead in beads] or [focused_terminal()]
-    if terminals == [None]:
-        print("no focused tab to hold")
-        return
-    if not beads and terminals[0] == os.environ.get("HC_TERMINAL_ID"):
-        print("the focused tab is this one; pass the bead id to hold")
-        return
+    user closes it. No beads: the caller's own tab when it is a child's (named
+    after its bead: the user typed `! hcs hold` in it), else the tab focused
+    in the visible Herdr window, unless that is the caller's own (a planner or
+    shell inside Herdr)."""
+    own = os.environ.get("HC_TERMINAL_ID")
+    if beads:
+        terminals = [address(bead, on) for bead in beads]
+    elif own and hc("get", own).get("name"):
+        terminals = [own]
+    else:
+        terminals = [focused_terminal()]
+        if terminals == [None]:
+            print("no focused tab to hold")
+            return
+        if terminals[0] == own:
+            print("the focused tab is this one; pass the bead id to hold")
+            return
     for terminal in terminals:
         labelled = hc("label", terminal, f"{HOLD}=1")
         if "error" in labelled:
@@ -425,10 +433,14 @@ def hold(beads, on):
 def finish(terminals, force=False):
     """Close each terminal, one printed line each. Unless forced, live tabs
     first get REPORT_GRACE (once per call) for the user to see a report and
-    hold it; then a held tab, or the one focused in the visible Herdr window,
-    is skipped: the user is reading it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
-    if not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
-        time.sleep(max(REPORT_GRACE, 0))
+    hold it, ending early once the user has closed every live one; then a held
+    tab, or the one focused in the visible Herdr window, is skipped: the user
+    is reading it. A finished tab gets hc rm alone (kill would only error), a gone one prints 'already closed'."""
+    deadline = time.monotonic() + REPORT_GRACE
+    while not force and any(hc("get", terminal).get("state") == "live" for terminal in terminals):
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)  # hc get is ~5 ms: notice a closed tab as fast as hcs wait does
     for terminal in terminals:
         get_json = hc("get", terminal)
         if "error" in get_json and get_json["error"]["kind"] == "not_found":
@@ -574,7 +586,7 @@ def parse_args(argv):
     resume_parser.add_argument("--session", help="session id to resume, instead of searching")
     resume_parser.add_argument("bead", help="the bead whose child to resume")
     hold_parser = subparsers.add_parser(
-        "hold", help="keep tabs open for the user to read (none: the focused tab)")
+        "hold", help="keep tabs open for the user to read (none: this child's tab, else the focused one)")
     hold_parser.add_argument("--on", metavar="MACHINE", help="the machine the children ran on")
     hold_parser.add_argument("beads", nargs="*", help="beads to hold")
     done_parser = subparsers.add_parser("done", help="kill and remove each bead's terminal")

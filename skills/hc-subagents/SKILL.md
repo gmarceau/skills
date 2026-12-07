@@ -85,11 +85,11 @@ Everything below is the same with `--on <machine>` added.
    the tab if it gives up. The report carries no bead fields: confirm the
    line against the bead with `bd show`.
 4. **Close:** `hcs done [--on <machine>] [--force] <bead>...` (this kills the terminal and
-   removes it). It first waits `report_grace` (10 s, `hcs.json`) so the user can see a
-   report, then skips a held tab and the tab focused in the visible Herdr window: the user
+   removes it). It first waits up to `report_grace` (10 s, `hcs.json`; less once the user
+   has closed every live tab) so the user can see a report, then skips a held tab and the tab focused in the visible Herdr window: the user
    is reading it. A `<bead>: held …; skipped` or `focused …; skipped` line is not an error;
    the user closes that tab. When they say "wait, I'm reading", run `hcs hold <bead>`
-   (a bare `hcs hold` holds the focused tab). Never use `--force` on a skipped tab: that
+   (a bare `hcs hold` holds the focused tab; typed in a child's tab, that tab). Never use `--force` on a skipped tab: that
    kills it under their eyes.
 
 ## Steering

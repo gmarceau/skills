@@ -49,8 +49,9 @@ something `hcs` doesn't cover.
   window* (`view.json`: `spaces[active]` is the window, its `focused`
   `adopt:p:<terminal>` the pane; VM tabs show in the same view, their ids
   prefixed `<machine>/` per Herdr's docs — unverified with a VM up). A bare
-  `hcs hold` labels that focused tab, refusing the caller's own
-  (`HC_TERMINAL_ID`). A skipped
+  `hcs hold` run inside a child's tab (`HC_TERMINAL_ID` names a tab with a
+  name, e.g. the user's `! hcs hold` there) labels that tab; elsewhere it
+  labels the focused tab, refusing the caller's own. A skipped
   tab stays until the user closes it. The timing knobs come
   from `hcs.json` beside the script (lowercase constant names; a wrong type
   or an unknown key warns and is ignored).
