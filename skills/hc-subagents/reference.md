@@ -145,7 +145,7 @@ bead needs nothing (`bd show <bead>`). `hc send` can't reach a gone terminal,
 so resume the agent's own session in a new tab:
 
 ```sh
-hcs resume [--on <machine>] [--cwd <repo>] [--agent claude|claude-opus|opencode] [--session <id>] <bead>
+hcs resume [--on <machine>] [--cwd <repo>] [--agent claude|claude-opus|claude-fable-high|claude-fable-medium|claude-fable-low|opencode] [--session <id>] <bead>
 hc send <bead> 'Resumed after your tab closed. <what to do>. Then end your
 message with a new line: REPORT: done — <summary>'   # in a VM: <machine>/<bead>
 hcs wait [--on <machine>] <bead>

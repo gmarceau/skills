@@ -30,7 +30,10 @@ import sys
 import time
 
 # agent -> hc template (a .md file beside this script)
-TEMPLATES = {"claude": "subagent", "claude-opus": "subagent-opus", "opencode": "subagent-opencode"}
+TEMPLATES = {"claude": "subagent", "claude-opus": "subagent-opus",
+             "claude-fable-high": "subagent-fable-high", "claude-fable-medium": "subagent-fable-medium",
+             "claude-fable-low": "subagent-fable-low",
+             "opencode": "subagent-opencode"}
 # agent -> ready-prompt text; agents hc can't deliver a first message to:
 # hc run doesn't send their task, so hcs sends it itself once the text shows,
 # and hcs wait polls their screen faster (hc never reports their turn ends)
@@ -492,7 +495,9 @@ for path in sorted(glob.glob(folder + "/*.jsonl"), key=os.path.getmtime, reverse
 sys.exit(1)
 '''
 # agent -> the flag that resumes a session id
-RESUME_FLAG = {"claude": "--resume", "claude-opus": "--resume", "opencode": "--session"}
+RESUME_FLAG = {"claude": "--resume", "claude-opus": "--resume", "claude-fable-high": "--resume",
+               "claude-fable-medium": "--resume",
+               "claude-fable-low": "--resume", "opencode": "--session"}
 
 
 def run_where(on, cwd, argv):
