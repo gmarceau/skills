@@ -1,6 +1,6 @@
 ---
 name: python-stack
-description: The user's usual Python project stack and conventions (uv, pytest, mypy --strict, pydantic, misty-config, plumbum, pydash, go-task). Use when creating, scaffolding or editing a Python project or tool
+description: The user's usual Python project stack and conventions (uv, pytest, mypy --strict, pydantic, misty-config, plumbum, pydash, triefocals, go-task). Use when creating, scaffolding or editing a Python project or tool
 ---
 
 # Usual Python stack
@@ -10,12 +10,12 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
 - **mypy --strict** on `src` and `tests`; ship `py.typed`.
 - **plumbum**: paths are `local.path` / `LocalPath`; run commands with `local["cmd"]`; CLIs with `plumbum.cli`.
 - **pydash** imported as `py_` (`merge`, `group_by`, `flatten`, ...).
-- **functional style** (gentle suggestion): when appropriate, data can be
-      frozen dataclasses or frozen pydantic models, collections can be
-      `tuple` / `frozenset` / `Mapping`, with updates via `replace`
-      (`dataclasses.replace` / `copy.replace`). For large collections updated
-      often, `immutables.Map` (persistent HAMT, typed) beats copying.
-      For nested updates, use [triefocals](https://github.com/gmarceau/triefocals) (typed lenses).
+- **functional style** (gentle suggestion): when appropriate, data can be frozen
+      dataclasses or frozen pydantic models, collections can be `tuple` /
+      `frozenset` / `Mapping`, with updates via `replace` (`dataclasses.replace`
+      / `copy.replace`). Using `immutables.Map` (persistent HAMT, typed) is a house
+      style, which are used via
+      [triefocals](https://github.com/gmarceau/triefocals) (typed pydash-style lenses).
 - **pydantic** v2 parses payloads; raise a domain error on `ValidationError`; enable the `pydantic.mypy` plugin.
 - **config layering**: [misty-config](https://github.com/gmarceau/misty-config-py)
       — its README documents the pattern and usage.
