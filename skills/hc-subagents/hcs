@@ -31,6 +31,7 @@ import time
 
 # agent -> hc template (a .md file beside this script)
 TEMPLATES = {"claude": "subagent", "claude-opus": "subagent-opus",
+             "claude-sonnet": "subagent-sonnet",
              "claude-fable-high": "subagent-fable-high", "claude-fable-medium": "subagent-fable-medium",
              "claude-fable-low": "subagent-fable-low",
              "opencode": "subagent-opencode"}
@@ -495,7 +496,8 @@ for path in sorted(glob.glob(folder + "/*.jsonl"), key=os.path.getmtime, reverse
 sys.exit(1)
 '''
 # agent -> the flag that resumes a session id
-RESUME_FLAG = {"claude": "--resume", "claude-opus": "--resume", "claude-fable-high": "--resume",
+RESUME_FLAG = {"claude": "--resume", "claude-opus": "--resume", "claude-sonnet": "--resume",
+               "claude-fable-high": "--resume",
                "claude-fable-medium": "--resume",
                "claude-fable-low": "--resume", "opencode": "--session"}
 
