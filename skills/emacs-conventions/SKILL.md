@@ -20,15 +20,22 @@ Nov 2026 modernization) and the dotfiles top-level `README.md`.
 | `languages.el` | file types, per-language settings |
 | `treesit-lsp.el` | treesit grammars, lsp-mode |
 | `agents.el` | Claude Code, ECA, agent-shell |
-| `custom.el` | **Owned entirely by Customize** (variables, theme, faces, safe locals) |
+| `custom.el` | **Owned by Customize** (variables, theme, faces, safe locals), except the settings of the bagatelle packages and their companions: those are `:custom`/`:custom-face` in their `use-package` block |
 | `~/dotfiles/<name>/init.el` | Machine-specific, loaded **last** (work laptop, home machine…) |
 
 ## Hard rules
 
-- **custom.el is Customize's.** Change user options with
-  `M-x customize-variable` (or inside a machine-specific `init.el`). Never
-  `setopt` or `use-package :custom` in shared topic files — Customize writes
-  duplicates back into `custom.el`.
+- **custom.el is Customize's, except for the bagatelle packages.** Change
+  other user options with `M-x customize-variable` (or inside a
+  machine-specific `init.el`). Never `setopt` or `use-package :custom` for
+  them in shared topic files — Customize writes duplicates back into
+  `custom.el`.
+- **Bagatelle packages set their options and faces in their `use-package`
+  block**, with `:custom` and `:custom-face`: the same lines as the Install
+  block of the package's README (personal values aside, such as the lieer
+  directory). The block sits between a "verbatim, keep identical" comment and
+  `;; End of the Install block.` Change the README and the block together;
+  `~/dotfiles/bin/check-bagatelle-readmes` compares them.
 - **Add a package** ⇒ add `(use-package NAME :defer t …)` next to its topic
   config. `M-x package-install` alone lets the next `package-autoremove`
   delete it. **Remove** ⇒ delete the form, restart, `M-x package-autoremove`.
@@ -55,6 +62,9 @@ Nov 2026 modernization) and the dotfiles top-level `README.md`.
 
 - `M-x byte-compile-file` (or restart) on elisp edits; watch for
   "function unused" warnings in topic files.
+- After touching a bagatelle `use-package` block or a README Install block, run
+  `~/dotfiles/bin/check-bagatelle-readmes` (it reads each README from
+  `~/code/<repo>/README.md`, from the branch checked out there).
 - Typescript/TSX and Python rely on the treesit modes — grammar pins live in
   `treesit-lsp.el`; flycheck has all current checkers (ruff, mypy, …).
 
