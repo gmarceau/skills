@@ -38,8 +38,10 @@ thumbnails when they save. This library edits the project in place instead:
 
 ## Design for printing
 
-- Avoid supports: keep overhangs at 45° or less, use chamfers instead of
-  flat ceilings, and put a large flat face on the bed.
+- Supports are fine when the shape needs them; minimize them when it is
+  practical (overhangs at 45° or less, chamfers instead of flat ceilings, a
+  large flat face on the bed, a better print orientation or a split). When
+  unsure whether a part should use supports, ask the user.
 - Print a small test piece first for any fit (threads, snaps, press fits),
   and keep the clearances as parameters.
 - Split parts that are too large or that have bad print orientations, and
