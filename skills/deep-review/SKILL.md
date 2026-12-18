@@ -5,7 +5,7 @@ description: Deep multi-theme code review via parallel subagents, then beads for
 
 # Deep review workflow
 
-Requires bd (beads) for tracking. Scope = the repo's new, uncommitted code: `git diff HEAD` (staged or not) plus untracked non-ignored files; skip obviously-not-code files (notes, scratch). `$ARGS` overrides the scope. Themes: default four below plus any from `$ARGS`.
+Requires bd (beads) for tracking. Scope comes from `$ARGS` (paths, or a description the user gives). If `$ARGS` names no scope, guess the most likely one and confirm it with the user before starting; the default guess is the repo's new, uncommitted code: `git diff HEAD` (staged or not) plus untracked non-ignored files, skipping obviously-not-code files (notes, scratch). Themes: default six below plus any from `$ARGS`.
 
 ## 1. Review — one subagent per theme, in parallel
 
