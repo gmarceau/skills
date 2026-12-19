@@ -1,0 +1,9 @@
+#!/bin/sh
+# Thin entry point of the goatbetween, the herdr-core tab of an ECA chat:
+# runs eca-herdr-goatbetween from the bagatelle repo's main checkout
+# ($ECA_HERDR_BAGATELLE, default ~/code/emacs-bagatelle--eca-herdr-beads).
+# The subagent-eca template runs it with --new.  `hc run` gives it the
+# core's environment, not the caller's.
+exec uv run --quiet --project \
+  "${ECA_HERDR_BAGATELLE:-$HOME/code/emacs-bagatelle--eca-herdr-beads}/goatbetween" \
+  eca-herdr-goatbetween "$@"
