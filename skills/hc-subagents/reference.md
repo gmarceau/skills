@@ -23,6 +23,16 @@ something `hcs` doesn't cover.
   2026). If hc reports the first message unsent, `hcs launch` waits for
   opencode's `Ask anything` prompt and sends the body plus the bead id and
   title itself (the same message hc sends the other agents).
+- `subagent-eca.md` lives in the `eca-herdr` skill, beside its body-less
+  protocol `subagent-eca-protocol.md` and the `goatbetween` script.
+  `hcs launch --agent eca` links that template, starts it without a task,
+  then sends the protocol plus the bead line in one `hc send`, retrying
+  once a second (up to 15 s) while hc says the tab's output has not
+  settled. It refuses `--on`: a goatbetween needs the host's Emacs.
+- With `$HC_TERMINAL_ID` set, `hcs launch` appends to every non-ECA task
+  `. Also send your REPORT line with: hc send <you> 'REPORT: done — <one-line
+  summary>'` (the ECA protocol already says so). The placeholder is the one
+  the screen parser skips, so the echoed task never reads as a report.
 - `hcs` is symlinked as `~/.local/bin/hcs`. It wraps `hc run`, `ls`, `wait`,
   `read`, `get`, `label`, `kill` and `rm`, and adds `hold` and
   `resume` (see below). It isn't called `sa`, because that

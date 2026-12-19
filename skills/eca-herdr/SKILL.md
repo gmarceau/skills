@@ -20,6 +20,14 @@ What the chat runs with `hc` goes out as that tab (the ECA module
 shell commands). The tab never shows the transcript: `hc read` on it gives
 only the status line, so ask the chat to `hc send` you what you need.
 
+The `hcs` helper (the `hc-subagents` skill) runs these steps mechanically:
+`hcs launch [--on <machine>] [--agent claude-opus|opencode|eca|…] <bead>…`
+labels each tab, adds the REPORT-by-`hc send` line to the task, does the
+two-step start for ECA and opencode, and copies the template to a VM;
+`hcs done <bead>…` closes politely (skipping held and focused tabs); `hcs
+resume` reopens a closed child. Collect reports with `hc wait --children`
+as below either way.
+
 ## First: you need an address
 
 Children report to `$HC_TERMINAL_ID`, and become your children (listed by

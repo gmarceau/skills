@@ -10,6 +10,12 @@ steers it. So never spawn subagents invisibly in-process (for example with a
 harness's native spawn tool). If something fails, or you need to do something
 `hcs` doesn't cover, read `reference.md`.
 
+`hcs` does mechanically what the `eca-herdr` skill does with raw `hc`
+(labels, the REPORT-by-`hc send` task line, the two-step start of ECA and
+opencode children, the polite close, resume, the VM template copy). That
+skill explains the model: children are herdr-core terminals and send their
+report to you with `hc send`. Read it once; use `hcs` to make fewer mistakes.
+
 If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hcs`.
 
 ## A VM is up: subagents MUST run in it
@@ -57,15 +63,27 @@ Everything below is the same with `--on <machine>` added.
    --description` for an existing one.
 2. **Launch:** `hcs launch [--on <machine>] [--cwd <repo>] [--agent opencode] <bead>...`. This
    starts one interactive Claude per bead (or opencode on
-   `inco/glm-5.3-flash:fast` with `--agent opencode`). Each one is named after
+   `inco/glm-5.3-flash:fast` with `--agent opencode`, or a new ECA chat in
+   a goatbetween tab with `--agent eca`, never with `--on`). Each one is named after
    its bead, gets its own tab, and receives the protocol through the
    `subagent` (or `subagent-opencode`) template: claim the bead and do it. When
    stuck or with a question, it asks the user in its tab and keeps going. When
    done, it does the ending the bead's dispatch notes set — close the bead, or
    stay open and add a `REPORT: done — …` note — and always ends that final
    message with an on-screen `REPORT: done — …` line, which `hcs wait` returns
-   on.
-3. **Wait:** `hcs wait [--on <machine>] <bead>...`. Run it in the **foreground**, with a
+   on. When `$HC_TERMINAL_ID` is set (you run in a herdr tab or a chat with a
+   goatbetween tab), the task also asks the child to `hc send` that line to
+   you; without it, `hcs launch` warns, and an ECA child can't report at all.
+3. **Collect.** With `$HC_TERMINAL_ID` set, prefer `hc wait --children any`
+   (next child's news) or `--children all`, one call per tool call in the
+   foreground: a report arrives as a message to you, `<hc from="t7
+   <bead>">REPORT: done — …</hc>`, and `reason: timeout` is only a check-in
+   (details in the `eca-herdr` skill, step 3). In an ECA chat, end your turn
+   instead: each report arrives as a new prompt. `hcs wait` below reads the
+   children's screens instead; it still works for Claude and opencode
+   children, but an ECA tab has no transcript, so it errors on one.
+
+   **Wait on screens:** `hcs wait [--on <machine>] <bead>...`. Run it in the **foreground**, with a
    long shell-tool timeout (`timeout: 1800000`). It waits the beads serially,
    in the order given, printing one line per child —
    `<bead>: <hc status|idle> | <report>` on a new `REPORT: done` line,
@@ -100,9 +118,10 @@ after its report but before `hcs done`. Send the follow-up, then wait as
 usual:
 
 ```sh
-hc send <bead> 'Follow-up from the orchestrator: <what to do>. Then end your
-message with a new line: REPORT: done — <summary>'    # in a VM: <machine>/<bead>
-hcs wait <bead>
+hc send <bead> 'Follow-up from the orchestrator: <what to do>. When done, send
+me a new REPORT line: hc send '"$HC_TERMINAL_ID"' "REPORT: done — <summary>"'
+                                                     # in a VM: <machine>/<bead>
+hc wait --children any        # or: hcs wait <bead> (not for an ECA child)
 ```
 
 - **Always ask for a new REPORT line.** A child writes `REPORT: done` only when
@@ -126,6 +145,8 @@ The user sometimes closes a tab by hand, so a tab that disappears with the
 bead is finished, you are done. To continue a child whose tab is gone (`hc
 send` can't reach it), run `hcs resume [--on <machine>] [--agent opencode]
 <bead>` in the repo the child ran in: it reopens the agent's own session
-(`claude --resume`, `opencode --session`) in a new tab. Then `hc send` the
+(`claude --resume`, `opencode --session`) in a new tab. For an ECA child,
+reopen the chat in Emacs, then `hcs resume --agent eca --session '<chat id or
+title>' <bead>` gives it a goatbetween tab again. Then `hc send` the
 follow-up, asking for a new REPORT line, and `hcs wait`. Details, and doing
 it by hand: "Resuming a closed child" in `reference.md`.
