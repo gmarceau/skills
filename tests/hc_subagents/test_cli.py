@@ -137,7 +137,7 @@ def test_main_wait_and_done_address_beads_on_machine(hcs, monkeypatch):
     hc finds a machine's terminals only by that form."""
     waited, finished = [], []
     monkeypatch.setattr(hcs, "wait", lambda beads: waited.append(list(beads)))
-    monkeypatch.setattr(hcs, "finish", lambda beads: finished.append(list(beads)))
+    monkeypatch.setattr(hcs, "finish", lambda beads, force=False: finished.append(list(beads)))
     assert hcs.main(["hcs", "wait", "--on", "vm", "b1", "b2", "b1"]) == 0
     assert hcs.main(["hcs", "done", "--on", "vm", "b2"]) == 0
     assert waited == [["vm/b1", "vm/b2"]]
@@ -192,7 +192,7 @@ def test_main_wait_calls_waiter_with_deduped_beads(hcs, monkeypatch):
 def test_main_done_calls_finish(hcs, monkeypatch):
     """done routes to finish, again with an order-preserving dedupe."""
     got = []
-    monkeypatch.setattr(hcs, "finish", lambda beads: got.append(list(beads)))
+    monkeypatch.setattr(hcs, "finish", lambda beads, force=False: got.append(list(beads)))
     assert hcs.main(["hcs", "done", "x", "x", "y"]) == 0
     assert got == [["x", "y"]]
 
@@ -414,7 +414,7 @@ def test_main_line_buffers_stdout(hcs, monkeypatch):
             got.append(kwargs)
 
     monkeypatch.setattr(hcs.sys, "stdout", Out())
-    monkeypatch.setattr(hcs, "finish", lambda beads: None)
+    monkeypatch.setattr(hcs, "finish", lambda beads, force=False: None)
     assert hcs.main(["hcs", "done", "b1"]) == 0
     assert got == [{"line_buffering": True}]
 
@@ -440,8 +440,8 @@ def test_mark_seen_tolerates_a_gone_tab_and_crashes_otherwise(hcs, monkeypatch):
 ], ids=["clean", "kill-error", "rm-error", "both-errors"])
 def test_finish_reports_kill_and_rm_errors(hcs, monkeypatch, capsys,
                                            kill_err, rm_err, expected):
-    """finish runs kill then rm even when kill fails, and reports their
-    errors joined with '; '."""
+    """finish looks the tab up, then runs kill then rm even when kill fails,
+    and reports their errors joined with '; '."""
     replies = {}
     if kill_err:
         replies["kill"] = {"error": {"kind": "runtime", "message": kill_err}}
@@ -451,13 +451,16 @@ def test_finish_reports_kill_and_rm_errors(hcs, monkeypatch, capsys,
     monkeypatch.setattr(hcs, "hc", fake_hc)
     hcs.finish(["bd-1"])
     assert capsys.readouterr().out == expected + "\n"
-    assert fake_hc.calls == [("kill", "bd-1"), ("rm", "bd-1")]
+    assert fake_hc.calls == [("get", "bd-1"), ("get", "bd-1"), ("kill", "bd-1"), ("rm", "bd-1")]
 
 
 def test_finish_handles_each_bead(hcs, monkeypatch, capsys):
-    """One kill+rm pair and one line per bead, in order."""
+    """One get+kill+rm per bead and one line each, in order (after the
+    grace loop's one get per tab: none is live, so it ends at once)."""
     fake_hc = FakeHC({"kill": {}, "rm": {}})
     monkeypatch.setattr(hcs, "hc", fake_hc)
     hcs.finish(["bd-2", "bd-3"])
     assert capsys.readouterr().out == "bd-2: removed\nbd-3: removed\n"
-    assert fake_hc.calls == [("kill", "bd-2"), ("rm", "bd-2"), ("kill", "bd-3"), ("rm", "bd-3")]
+    assert fake_hc.calls == [("get", "bd-2"), ("get", "bd-3"),
+                             ("get", "bd-2"), ("kill", "bd-2"), ("rm", "bd-2"),
+                             ("get", "bd-3"), ("kill", "bd-3"), ("rm", "bd-3")]
