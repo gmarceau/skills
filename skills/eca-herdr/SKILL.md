@@ -1,6 +1,6 @@
 ---
 name: eca-herdr
-description: Launch and steer AI subagents as herdr-core terminals with plain `hc`, one visible tab per bead. Covers Claude Code and opencode children (per-model templates) and ECA chats (the subagent-eca template, through a goatbetween tab), led from a herdr tab or from an ECA chat. Children report with `hc send`. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or print-mode agents. If `hc machine ls` shows a VM (herdr-smolvm), subagents must run in it, never on the host.
+description: Launch and steer AI subagents as herdr-core terminals with plain `hc`, one visible tab per bead. Covers Claude Code children (per-model templates) and ECA chats (the subagent-eca template, through a goatbetween tab), led from a herdr tab or from an ECA chat. Children report with `hc send`. Use whenever spawning subagents (planning, review waves, parallel implementation) instead of in-process or print-mode agents. If `hc machine ls` shows a VM (herdr-smolvm), subagents must run in it, never on the host.
 ---
 
 # Subagents are herdr-core terminals, one tab per bead
@@ -21,11 +21,10 @@ shell commands). The tab never shows the transcript: `hc read` on it gives
 only the status line, so ask the chat to `hc send` you what you need.
 
 The `hcs` helper (the `hc-subagents` skill) runs these steps mechanically:
-`hcs launch [--on <machine>] [--agent claude-opus|opencode|eca|…] <bead>…`
-labels each tab, adds the REPORT-by-`hc send` line to the task, does the
-two-step start for opencode, and copies the template to a VM;
-`hcs done <bead>…` closes politely (skipping held and focused tabs); `hcs
-resume` reopens a closed child. Collect reports with `hc wait --children`
+`hcs launch [--on <machine>] [--agent claude-opus|eca|…] <bead>…`
+labels each tab, adds the REPORT-by-`hc send` line to the task, and copies
+the template to a VM; `hcs done <bead>…` closes politely (skipping the
+focused tab). Collect reports with `hc wait --children`
 as below either way.
 
 ## First: you need an address
@@ -74,7 +73,7 @@ later hc call on the child uses its address `<machine>/<bead>` (a bare
   ```
 
 - **No ECA children in a VM**: a goatbetween needs the host's Emacs. Use a
-  Claude or opencode template.
+  Claude template.
 - `--cwd` is a path in the VM; herdr-smolvm mounts the project at the same
   path as on the host.
 - **No machine listed** means no VM is up: launch as usual, without `--on`.
@@ -91,7 +90,6 @@ ends with a `REPORT: done — <summary>` line.
 | `subagent-opus`, `subagent-opus-medium` | Claude Opus, default or medium effort |
 | `subagent-sonnet` | Claude Sonnet: easy mechanical work |
 | `subagent-fable-high`, `-medium`, `-low` | Claude Fable at that effort: writing docs and prose |
-| `subagent-opencode` | `opencode --auto`, model from `~/.config/opencode/opencode.jsonc` |
 | `subagent-eca` | a new ECA chat in Emacs, in a goatbetween tab |
 
 A bead may name its model in a `Model:` line; follow it.
@@ -140,23 +138,6 @@ A bead may name its model in a `Model:` line; follow it.
    the cause and launch again. The chat opens in the ECA session whose
    workspace holds `--cwd`; ECA titles it from the task.
 
-   **subagent-opencode**: hc can't deliver its first message (opencode
-   reports no status). Launch it without a task, wait for its prompt, then
-   send the template's body and the task yourself:
-
-   ```sh
-   hc run --bg --name "$B" --cwd <repo> --label herdr.space=… --label herdr.tab="tab-$B" subagent-opencode
-   hc wait "$B" --output 'Ask anything' --timeout 60
-   hc read "$B" | grep -q 'Ask anything' && hc send "$B" "$(awk 'n>=2; /^---$/{n++}' ~/.config/herdr-core/templates/subagent-opencode.md)
-
-   $B: <title>. Also send your REPORT line with: hc send $HC_TERMINAL_ID 'REPORT: done — <summary>'"
-   ```
-
-   (`--output` only sees output printed after the wait starts, so the
-   `hc read` check covers a prompt that showed before.) An opencode child
-   reports no status: its `hc send` arrives untagged, and `hc wait` can't
-   follow its turns.
-
 3. **Collect the reports.** A child's report arrives as a message to you:
 
    ```text
@@ -184,18 +165,17 @@ A bead may name its model in a `Model:` line; follow it.
    `bd show <bead>`, and read the actual result before summarizing it.
 
 5. **Close** a child once its work is accepted, unless the user is reading
-   it. Skip the tab if it is held (`hc get "$B"` has label `hcs.hold=1`) or
-   is the tab focused in the visible Herdr window:
+   it. Skip the tab if it is the one focused in the visible Herdr window:
 
    ```sh
    jq -r '.tabs[.spaces[.active]].focused | sub("adopt:p:";"")' ~/.config/herdr-app/view.json
-   hc get "$B"          # its "address", and its "labels"
+   hc get "$B"          # its "address"
    hc kill "$B"; hc rm "$B"
    ```
 
    A skipped tab stays until the user closes it; never kill it under their
-   eyes. When the user says "wait, I'm reading", run
-   `hc label <bead> hcs.hold=1`. Killing a goatbetween tab stops the chat's
+   eyes. When the user says "wait, I'm reading", leave that tab to them.
+   Killing a goatbetween tab stops the chat's
    turn and kills its buffer; ECA keeps the chat on its server, resumable.
    Its end reaches you as a note: `<hc>t9 dotfiles-x exited (exit 0)…</hc>`.
 
@@ -227,25 +207,12 @@ REPORT line: hc send '"$HC_TERMINAL_ID"' "REPORT: done — <summary>"'
 ## After a tab closed
 
 The user sometimes closes a tab by hand. If the bead is finished
-(`bd show <bead>`), you are done. Otherwise reopen the child's own session
-in a new tab, then send the follow-up as in "Steering" (the protocol is not
-resent: restate what matters, including the new REPORT line):
-
-- **Claude:** its session is the newest `<session-id>.jsonl` in
-  `~/.claude/projects/<cwd with every non-alphanumeric replaced by ->/`
-  whose first user message is the protocol followed by the bead line.
-  `hc rm <bead>` if the old terminal is still listed, then:
-
-  ```sh
-  hc run --bg --name "$B" --cwd <repo> --label herdr.space=… --label herdr.tab="tab-$B" \
-    claude --permission-mode auto --model opus --resume <session-id>
-  ```
-
-  (use the template's own `command:` flags plus `--resume`; never fork).
-- **opencode:** `opencode session list` in the repo, newest session whose
-  title names the bead, then `opencode --auto --session <ses_…>`.
-- **ECA:** the chat is still on the ECA server. Reopen it in Emacs, then
-  give it a tab again: `hc run --bg --name "$B" --cwd <repo> --label … ~/skills/skills/eca-herdr/goatbetween '<chat id or title>'`.
+(`bd show <bead>`), you are done. Otherwise launch a new child on the same
+bead (step 2). An ECA child's chat is still on the ECA server: reopen it in
+Emacs by its title, then give it a tab again: `hc run --bg --name "$B"
+--cwd <repo> --label … ~/skills/skills/eca-herdr/goatbetween '<chat id or
+title>'`, and send the follow-up as in "Steering" (restate what matters,
+including the new REPORT line).
 
 ## Notes and limits
 
