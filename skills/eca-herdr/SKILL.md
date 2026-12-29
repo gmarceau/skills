@@ -23,7 +23,7 @@ only the status line, so ask the chat to `hc send` you what you need.
 The `hcs` helper (the `hc-subagents` skill) runs these steps mechanically:
 `hcs launch [--on <machine>] [--agent claude-opus|opencode|eca|…] <bead>…`
 labels each tab, adds the REPORT-by-`hc send` line to the task, does the
-two-step start for ECA and opencode, and copies the template to a VM;
+two-step start for opencode, and copies the template to a VM;
 `hcs done <bead>…` closes politely (skipping held and focused tabs); `hcs
 resume` reopens a closed child. Collect reports with `hc wait --children`
 as below either way.
@@ -122,25 +122,23 @@ A bead may name its model in a `Model:` line; follow it.
    blocks it (a trust dialog may need `hc keys "$B" down enter`), and send
    the task only once you have read the screen (it may have arrived anyway).
 
-   **subagent-eca** has no body: launch it without a task, wait until its tab
-   has its chat (label `eca.chat`), then send it the protocol and the bead in
-   one message. A send before that arrives without your address, so the child
-   can't report to you. If the wait fails, `hc read "$B"`; don't send.
+   **subagent-eca** launches the same way, with just the bead line as the
+   task: its body already asks for the REPORT by `hc send`. Its goatbetween
+   tab reports no status until it has its chat, and hc holds the first
+   message until then, so the task arrives in the chat with your address.
 
    ```sh
    hc run --bg --name "$B" --cwd <repo> \
      --label herdr.space="$(jq -r .active ~/.config/herdr-app/view.json)" \
-     --label herdr.tab="tab-$B" subagent-eca
-   timeout 40 sh -c 'until hc get --json "$0" | jq -e ".reported and .labels[\"eca.chat\"]" >/dev/null
-     do sleep 1; done' "$B" &&
-   hc send "$B" "$(cat ~/skills/skills/eca-herdr/subagent-eca-protocol.md)
-
-   $B: <title>"
+     --label herdr.tab="tab-$B" subagent-eca "$B: <title>"
    ```
 
-   For about two seconds after its start, hc refuses to type into the tab
-   ("its output has not settled"): retry the send. The chat opens in the
-   ECA session whose workspace holds `--cwd`; ECA titles it from the task.
+   Check `first_message.sent` here too: hc exits 0 even when it is false.
+   `it exited before it was ready` means Emacs refused or failed to create
+   the chat (`hc read "$B"` says why); `it never reported its status` means
+   the tab had no chat after 60 s. The task was not sent either way: fix
+   the cause and launch again. The chat opens in the ECA session whose
+   workspace holds `--cwd`; ECA titles it from the task.
 
    **subagent-opencode**: hc can't deliver its first message (opencode
    reports no status). Launch it without a task, wait for its prompt, then

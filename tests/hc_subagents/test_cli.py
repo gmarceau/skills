@@ -527,60 +527,35 @@ CHAT_READY = {"state": "live", "reported": True, "labels": {"eca.chat": "c1"}}
 
 
 def run_eca_launch(hcs, monkeypatch, capsys, replies, on=None):
-    monkeypatch.setattr(hcs.time, "sleep", lambda s: None)
     return run_launch(hcs, monkeypatch, capsys, agent="eca", replies=replies, on=on)
 
 
-def test_launch_eca_starts_bare_then_sends_protocol_and_bead(hcs, monkeypatch, capsys):
-    """subagent-eca has no body: hc run gets no task, then one hc send carries
-    the protocol file and the bead line, retried while the output settles."""
+def test_launch_eca_gives_the_task_to_hc_run_in_one_step(hcs, monkeypatch, capsys):
+    """subagent-eca's body is the protocol: hc run carries the task, and hc
+    holds it until the goatbetween has its chat. Nothing is sent after it,
+    and no REPORT request is added: the protocol asks for it already."""
     monkeypatch.setenv("HC_TERMINAL_ID", "t9")
-    not_settled = {"error": {"kind": "busy", "message": "its output has not settled"}}
     run = run_eca_launch(hcs, monkeypatch, capsys,
-                         [{"address": "t5"}, CHAT_READY, not_settled, not_settled, {}])
-    assert run.hc.calls[0] == ("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
-                               "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1",
-                               "subagent-eca")
-    assert run.hc.calls[1] == ("get", "bd-1")
-    sends = run.hc.calls[2:]
-    assert len(sends) == 3 and all(call[:2] == ("send", "bd-1") for call in sends)
-    with open(hcs.PROTOCOL["eca"]) as f:
-        assert sends[0][2] == f.read().strip() + "\n\nbd-1"
+                         [{"address": "t5", "first_message": {"sent": True}}])
+    assert run.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
+                             "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1",
+                             "subagent-eca", "bd-1")]
     assert run.templates == ["subagent-eca"]
-    assert run.out == "bd-1: started t5 (eca), task sent\n"
+    assert run.delivered == []
+    assert run.out == "bd-1: started t5\n"
 
 
-def test_launch_eca_other_send_error_is_not_retried(hcs, monkeypatch, capsys):
-    run = run_eca_launch(hcs, monkeypatch, capsys,
-                         [{"address": "t5"}, CHAT_READY,
-                          {"error": {"kind": "x", "message": "gone"}}])
-    assert len(run.hc.calls) == 3
-    assert "task NOT sent (gone)" in run.out
-
-
-def test_launch_eca_sends_only_once_the_tab_reported_and_has_its_chat(hcs, monkeypatch, capsys):
-    """Sent earlier, the task would not name its sender (dotfiles-h1r)."""
-    monkeypatch.setattr(hcs.time, "sleep", lambda _s: None)
-    run = run_eca_launch(hcs, monkeypatch, capsys,
-                         [{"address": "t5"},
-                          {"state": "live", "reported": False, "labels": {}},
-                          {"state": "live", "reported": True, "labels": {}},
-                          {"state": "live", "reported": False, "labels": {"eca.chat": "c1"}},
-                          CHAT_READY, {}])
-    assert [call[0] for call in run.hc.calls] == ["run", "get", "get", "get", "get", "send"]
-    assert "task sent" in run.out
-
-
-@pytest.mark.parametrize("tab, reason", [
-    ({"state": "live", "reported": True, "labels": {}}, "no ECA chat after"),
-    ({"state": "finished", "exit_code": 1}, "its tab ended, exit 1"),
-    ({"error": {"kind": "not_found", "message": "no such terminal"}}, "no such terminal"),
+@pytest.mark.parametrize("reason", [
+    "it exited before it was ready",
+    "it never reported its status, so it may be showing a dialog; check its screen",
 ])
-def test_launch_eca_never_sends_to_a_tab_without_its_chat(hcs, monkeypatch, capsys, tab, reason):
-    monkeypatch.setattr(hcs, "CHAT_WAIT", -1)
-    run = run_eca_launch(hcs, monkeypatch, capsys, [{"address": "t5"}, tab])
-    assert [call[0] for call in run.hc.calls] == ["run", "get"]
-    assert "task NOT sent" in run.out and reason in run.out
+def test_launch_eca_says_when_hc_did_not_send_the_task(hcs, monkeypatch, capsys, reason):
+    """hc run exits 0 even then: only first_message.sent tells."""
+    run = run_eca_launch(hcs, monkeypatch, capsys,
+                         [{"address": "t5", "first_message": {"sent": False, "reason": reason}}])
+    assert [call[0] for call in run.hc.calls] == ["run"]
+    assert run.delivered == []
+    assert f"task NOT sent ({reason})" in run.out
 
 
 def test_launch_eca_refuses_a_machine(hcs, monkeypatch, capsys):
@@ -592,6 +567,8 @@ def test_launch_eca_refuses_a_machine(hcs, monkeypatch, capsys):
 
 def test_eca_template_resolves_in_eca_herdr(hcs):
     assert hcs.template_src("subagent-eca").endswith("/eca-herdr/subagent-eca.md")
+    assert hcs.template_body("subagent-eca").startswith("You are a subagent.")
+    assert hcs.template_body("subagent-eca").endswith("Bead:")
     assert hcs.template_src("subagent").endswith("/hc-subagents/subagent.md")
 
 

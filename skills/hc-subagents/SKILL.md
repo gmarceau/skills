@@ -11,7 +11,7 @@ harness's native spawn tool). If something fails, or you need to do something
 `hcs` doesn't cover, read `reference.md`.
 
 `hcs` does mechanically what the `eca-herdr` skill does with raw `hc`
-(labels, the REPORT-by-`hc send` task line, the two-step start of ECA and
+(labels, the REPORT-by-`hc send` task line, the two-step start of
 opencode children, the polite close, resume, the VM template copy). That
 skill explains the model: children are herdr-core terminals and send their
 report to you with `hc send`. Read it once; use `hcs` to make fewer mistakes.
@@ -32,10 +32,10 @@ For `hc` itself, run `hc --skill`.
   blindly: `hc read <bead>` first, since the task may have arrived anyway.
   The same goes for any `hc send`: when you are unsure that it arrived, read
   the screen instead of sending again.
-- **An ECA child is ready when its tab has its chat** (the `eca.chat` label
-  in `hc get <bead>`), not when its tab is idle: a send before that reaches
-  the chat without your address. `hcs launch --agent eca` waits for it; do
-  the same when you send by hand.
+- **An ECA child's tab reports no status until it has its chat**; hc holds
+  the task `hcs launch --agent eca` gives `hc run` until then. When you send
+  to a goatbetween tab by hand, wait until `hc get <bead>` says
+  `"reported": true`.
 - **Children report to you with `hc send`: don't poll or sleep.** Wait with
   `hc wait --children any` (in an ECA chat, end your turn), not with `sleep`
   loops or repeated `hc read` or `hc ls`.

@@ -23,12 +23,12 @@ something `hcs` doesn't cover.
   2026). If hc reports the first message unsent, `hcs launch` waits for
   opencode's `Ask anything` prompt and sends the body plus the bead id and
   title itself (the same message hc sends the other agents).
-- `subagent-eca.md` lives in the `eca-herdr` skill, beside its body-less
-  protocol `subagent-eca-protocol.md` and the `goatbetween` script.
-  `hcs launch --agent eca` links that template, starts it without a task,
-  then sends the protocol plus the bead line in one `hc send`, retrying
-  once a second (up to 15 s) while hc says the tab's output has not
-  settled. It refuses `--on`: a goatbetween needs the host's Emacs.
+- `subagent-eca.md` lives in the `eca-herdr` skill, beside the
+  `goatbetween` script. `hcs launch --agent eca` links that template and
+  runs it with the task, as for Claude: the goatbetween reports no status
+  until it has its chat, and hc holds the first message until then (60 s
+  at most; `first_message.sent` false means it was not sent). It refuses
+  `--on`: a goatbetween needs the host's Emacs.
 - With `$HC_TERMINAL_ID` set, `hcs launch` appends to every non-ECA task
   `. Also send your REPORT line with: hc send <you> 'REPORT: done — <one-line
   summary>'` (the ECA protocol already says so). The placeholder is the one
