@@ -2,20 +2,18 @@
 """hcs: run beads as visible hc subagents, one Herdr tab per bead.
 
   hcs launch [--on MACHINE] [--cwd DIR] [--agent claude|eca|...] BEAD...
-                     start one tab each; the task asks each child to hc send
-                     its REPORT line to $HC_TERMINAL_ID (you), so hcs runs only
-                     from a Herdr tab; exits 1 when a tab did not start or did
-                     not get its task. Collect the reports with
-                     `hc wait --children any`.
+                     start one tab each; each template asks its child to hc
+                     send its REPORT line to you ($HC_TERMINAL_ID), so hcs
+                     starts nothing without it; exits 1 when a tab did not
+                     start or did not get its task.
   hcs done [--on MACHINE] [--force] BEAD...   kill and remove their terminals
 
 --on runs the children on another hc machine (see `hc machine ls`), such as a
 herdr-smolvm VM. Give the same --on to launch and done: hc finds a machine's
 terminals only as MACHINE/NAME, never by bare name.
 
---agent eca opens a new ECA chat in a goatbetween tab (subagent-eca, in the
-eca-herdr skill), whose first message hc holds until the chat is there; never
-with --on.
+--agent eca opens a new ECA chat in a goatbetween tab (subagent-eca), whose
+first message hc holds until the chat is there; never with --on.
 
 Children ask the user in their tab when stuck; they send REPORT: only when
 done. done skips the tab focused in the visible Herdr window (the user is
@@ -36,10 +34,6 @@ TEMPLATES = {"claude": "subagent", "claude-opus": "subagent-opus",
              "claude-fable-low": "subagent-fable-low",
              "eca": "subagent-eca"}
 HERE = os.path.dirname(os.path.realpath(__file__))
-# The eca-herdr skill, beside this one: subagent-eca.md, goatbetween
-ECA_DIR = os.path.join(os.path.dirname(HERE), "eca-herdr")
-# agents whose protocol already asks for the REPORT by hc send
-REPORTS_BY_SEND = {"eca"}
 
 
 def hc(*args):
@@ -102,16 +96,8 @@ def space(cwd, on):
 
 
 def template_src(name):
-    """<name>.md beside this script, or in the eca-herdr skill (subagent-eca)."""
-    here = os.path.join(HERE, f"{name}.md")
-    return here if os.path.exists(here) else os.path.join(ECA_DIR, f"{name}.md")
-
-
-def report_request():
-    """The task's tail asking the child to hc send its REPORT line to the
-    caller ($HC_TERMINAL_ID, which launch checked)."""
-    return (f". Also send your REPORT line with: "
-            f"hc send {os.environ['HC_TERMINAL_ID']} 'REPORT: done — <one-line summary>'")
+    """<name>.md beside this script."""
+    return os.path.join(HERE, f"{name}.md")
 
 
 def task_text(cwd, bead):
@@ -163,10 +149,9 @@ def start_bead(bead, template, agent, cwd, space_id, on):
     """hc run one bead's tab; returns its one-line outcome: started, launch
     failed, or started with the task unsent."""
     machine_flags = ["--on", on] if on else []
-    task = task_text(cwd, bead) + ("" if agent in REPORTS_BY_SEND else report_request())
     run = hc("run", "--bg", *machine_flags, "--name", bead, "--cwd", cwd,
              "--label", f"herdr.space={space_id}", "--label", f"herdr.tab=tab-{bead}",
-             template, task)
+             template, task_text(cwd, bead))
     if "error" in run:
         return f"{bead}: launch failed: {err_text(run)}"
 
@@ -189,8 +174,9 @@ def launch(beads, cwd, agent, on=None):
         print("no ECA children on a machine: use a claude agent")
         return False
     if not os.environ.get("HC_TERMINAL_ID"):  # nothing could collect a report
-        print("no HC_TERMINAL_ID: run hcs from a Herdr tab, so children can "
-              "hc send you their REPORT")
+        print("no HC_TERMINAL_ID: run hcs from a Herdr tab, or give this ECA chat "
+              "a goatbetween tab (hcs --skill), so children can hc send you "
+              "their REPORT")
         return False
     if on:
         push_template(template, on)

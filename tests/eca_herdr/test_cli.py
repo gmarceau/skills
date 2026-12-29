@@ -86,8 +86,8 @@ def test_skill_prints_skill_md_without_frontmatter(hcs, capsys):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     skill_md = (Path(hcs.HERE) / "SKILL.md").read_text()
-    assert out.startswith("# Subagents run through")
-    assert "name: hc-subagents" not in out
+    assert out.startswith("# Subagents run in Herdr tabs")
+    assert "name: eca-herdr" not in out
     assert skill_md.endswith(out)
 
 
@@ -98,7 +98,7 @@ def test_skill_through_a_symlink(tmp_path):
     done = subprocess.run([sys.executable, str(link), "--skill"],
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert done.stdout.startswith("# Subagents run through")
+    assert done.stdout.startswith("# Subagents run in Herdr tabs")
 
 
 BAD_ARGV = [
@@ -200,7 +200,7 @@ def test_main_done_calls_finish(hcs, monkeypatch):
 # ---------------------------------- launch ----------------------------------
 
 
-TASK = "bd-1. Also send your REPORT line with: hc send t9 'REPORT: done — <one-line summary>'"
+TASK = "bd-1"
 RUN_CALL = ("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
             "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1", "subagent", TASK)
 
@@ -355,11 +355,29 @@ def test_finish_a_machine_tab_matches_the_views_machine_prefix(hcs, monkeypatch,
 # ------------------------------ reports by hc send ---------------------------
 
 
-def test_launch_asks_children_to_hc_send_their_report(hcs, monkeypatch, capsys):
-    """The task ends by asking the child to hc send its REPORT line to the caller."""
+def test_launch_adds_nothing_to_the_task(hcs, monkeypatch, capsys):
+    """The task is the bead line alone: the template asks for the REPORT by
+    hc send, and hc's envelope names the caller."""
     run = run_launch(hcs, monkeypatch, capsys, agent="claude",
                      replies=[{"address": "a1", "first_message": {"sent": True}}])
     assert run.hc.calls[0][-1] == TASK
+
+
+def template_body(path):
+    return path.read_text().split("\n---\n", 1)[1]
+
+
+def test_every_template_has_the_same_protocol(hcs):
+    """One protocol for every agent: the report note on the bead (appended,
+    never --notes) and the REPORT line sent to the parent by hc send."""
+    here = Path(hcs.HERE)
+    assert {path.stem for path in here.glob("subagent*.md")} == set(hcs.TEMPLATES.values())
+    bodies = {template_body(here / f"{name}.md") for name in hcs.TEMPLATES.values()}
+    assert len(bodies) == 1
+    body = " ".join(bodies.pop().split())
+    assert "--append-notes" in body and "`--notes`" in body
+    assert "hc send <address> 'REPORT: done — <one-line summary>'" in body
+    assert body.endswith("Bead:")
 
 
 def test_launch_without_address_fails_before_any_tab(hcs, monkeypatch, capsys):
@@ -379,8 +397,7 @@ def run_eca_launch(hcs, monkeypatch, capsys, replies, on=None):
 
 def test_launch_eca_gives_the_task_to_hc_run_in_one_step(hcs, monkeypatch, capsys):
     """subagent-eca's body is the protocol: hc run carries the task, and hc
-    holds it until the goatbetween has its chat. Nothing is sent after it,
-    and no REPORT request is added: the protocol asks for it already."""
+    holds it until the goatbetween has its chat. Nothing is sent after it."""
     run = run_eca_launch(hcs, monkeypatch, capsys,
                          [{"address": "t5", "first_message": {"sent": True}}])
     assert run.hc.calls == [("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
@@ -409,9 +426,9 @@ def test_launch_eca_refuses_a_machine(hcs, monkeypatch, capsys):
     assert "no ECA children on a machine" in run.out
 
 
-def test_eca_template_resolves_in_eca_herdr(hcs):
+def test_templates_sit_beside_hcs(hcs):
     assert hcs.template_src("subagent-eca").endswith("/eca-herdr/subagent-eca.md")
-    assert hcs.template_src("subagent").endswith("/hc-subagents/subagent.md")
+    assert hcs.template_src("subagent").endswith("/eca-herdr/subagent.md")
 
 
 @pytest.mark.parametrize("outcomes, code", [

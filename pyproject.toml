@@ -1,7 +1,7 @@
 [project]
 name = "skills"
 version = "0.1.0"
-description = "Agent skills workspace (not a package; tests for skills/hc-subagents/hcs)"
+description = "Agent skills workspace (not a package; tests for skills/eca-herdr/hcs)"
 requires-python = ">=3.12"
 
 [tool.uv]

@@ -1,4 +1,4 @@
-"""Fixtures for testing the extensionless ``hcs`` script (skills/hc-subagents/hcs).
+"""Fixtures for testing the extensionless ``hcs`` script (skills/eca-herdr/hcs).
 
 The script has no ``.py`` suffix, so it can't be imported the normal way;
 ``SourceFileLoader`` executes it as a fresh module per test instead. An
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-HCS_PATH = REPO / "skills" / "hc-subagents" / "hcs"
+HCS_PATH = REPO / "skills" / "eca-herdr" / "hcs"
 
 
 @pytest.fixture
