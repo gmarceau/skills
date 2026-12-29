@@ -1,6 +1,6 @@
 ---
 name: eca-config
-description: Addendum to ECA's built-in eca-manage skill — authenticate MCP servers that require OAuth (status "requires-auth", e.g. kagi) via M-x eca-mcp-details then login, where ECA's config files live, and the web-search policy (use the Kagi MCP; do not search by driving Playwright or another automation browser). Use when an ECA MCP server shows "Needs auth" or 0 tools, an MCP tool is missing from the model's tool list, or web search is needed and the browser is not the right tool. To change ECA's config, load eca-manage first, then this for the extra notes.
+description: Addendum to ECA's built-in eca-manage skill — authenticate MCP servers that require OAuth (status "requires-auth", e.g. kagi) via M-x eca-mcp-details then login, and the web-search policy (use the Kagi MCP; do not search by driving Playwright or another automation browser). Use when an ECA MCP server shows "Needs auth" or 0 tools, an MCP tool is missing from the model's tool list, or web search is needed and the browser is not the right tool. To change ECA's config, load eca-manage first, then this for the extra notes.
 ---
 
 # eca-config — addendum to `eca-manage`
@@ -41,12 +41,3 @@ follow `eca-manage` and ECA's docs.
   live pages (UI checks, JS-driven apps), not for searching.
 - If a search must fall back to a browser anyway (e.g. Kagi down), say so and
   expect bot walls.
-
-## Where config lives
-
-- Global: `~/.config/eca/config.json`; per project: `.eca/config.json`.
-- Docs pages: <https://eca.dev/config/<page>>; the same pages as Markdown at
-  <https://raw.githubusercontent.com/editor-code-assistant/eca/master/docs/config/<page>.md>.
-- After a config change, reload happens on the fly for modules; for other
-  changes a new chat usually suffices. `M-x eca-doctor` / the `/doctor`
-  command surfaces unknown keys.
