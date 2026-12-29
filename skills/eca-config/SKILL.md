@@ -1,9 +1,14 @@
 ---
 name: eca-config
-description: ECA configuration ops — authenticate MCP servers that require OAuth (status "requires-auth", e.g. kagi) via M-x eca-mcp-details then login, where ECA's config files live, and the web-search policy (use the Kagi MCP; do not search by driving Playwright or another automation browser). Use when an ECA MCP server shows "Needs auth" or 0 tools, an MCP tool is missing from the model's tool list, web search is needed and the browser is not the right tool, or an ECA config change is needed.
+description: Addendum to ECA's built-in eca-manage skill — authenticate MCP servers that require OAuth (status "requires-auth", e.g. kagi) via M-x eca-mcp-details then login, where ECA's config files live, and the web-search policy (use the Kagi MCP; do not search by driving Playwright or another automation browser). Use when an ECA MCP server shows "Needs auth" or 0 tools, an MCP tool is missing from the model's tool list, or web search is needed and the browser is not the right tool. To change ECA's config, load eca-manage first, then this for the extra notes.
 ---
 
-# eca-config — ECA configuration runbook
+# eca-config — addendum to `eca-manage`
+
+`eca-manage` is built into ECA: it covers how to change ECA (config, models,
+skills, rules, hooks, modules…) and links to the docs. Load it first for any
+such change. This skill only adds local notes to it; where the two disagree,
+follow `eca-manage` and ECA's docs.
 
 ## MCP servers that require OAuth
 
