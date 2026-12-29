@@ -669,9 +669,30 @@ def resume(bead, cwd, agent, on, session):
             f"<one-line summary>\"'`, then `hc wait --children any`")
 
 
+def skill_text():
+    """SKILL.md beside this script without its frontmatter: how agents are
+    meant to work with hcs, one text for the skill and for hcs --skill."""
+    with open(os.path.join(HERE, "SKILL.md")) as f:
+        text = f.read()
+    if text.startswith("---\n"):
+        text = text[text.index("\n---\n", 3) + len("\n---\n"):]
+    return text.lstrip("\n")
+
+
+class SkillAction(argparse.Action):
+    """--skill: print skill_text() and exit 0, like --version (no subcommand needed)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        sys.stdout.write(skill_text())
+        parser.exit()
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="hcs", description=__doc__,
+                                     epilog="Agent? Run: hcs --skill",
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--skill", action=SkillAction, nargs=0,
+                        help="print how agents are meant to work with hcs, and exit")
     subparsers = parser.add_subparsers(dest="cmd", required=True)
     on_help = "run the children on this hc machine (see `hc machine ls`)"
     launch_parser = subparsers.add_parser(

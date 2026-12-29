@@ -9,9 +9,14 @@ recording stubs. hc error JSON always has the shape
 ``{'error': {'kind': ..., 'message': ...}}``; argparse errors exit with code 2.
 """
 
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from conftest import HCS_PATH
 
 
 class FakeHC:
@@ -91,7 +96,32 @@ def test_help_exits_zero(hcs, capsys):
     with pytest.raises(SystemExit) as exc:
         hcs.main(["hcs", "-h"])
     assert exc.value.code == 0
-    assert capsys.readouterr().out.startswith("usage: hcs")
+    out = capsys.readouterr().out
+    assert out.startswith("usage: hcs")
+    assert out.rstrip().endswith("Agent? Run: hcs --skill")
+
+
+def test_skill_prints_skill_md_without_frontmatter(hcs, capsys):
+    """``--skill`` prints SKILL.md beside the script, minus its frontmatter,
+    and exits 0 without a subcommand."""
+    with pytest.raises(SystemExit) as exc:
+        hcs.main(["hcs", "--skill"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    skill_md = (Path(hcs.HERE) / "SKILL.md").read_text()
+    assert out.startswith("# Subagents run through")
+    assert "name: hc-subagents" not in out
+    assert skill_md.endswith(out)
+
+
+def test_skill_through_a_symlink(tmp_path):
+    """Run as a symlink (as on PATH), hcs still finds the SKILL.md beside its real file."""
+    link = tmp_path / "hcs"
+    link.symlink_to(HCS_PATH)
+    done = subprocess.run([sys.executable, str(link), "--skill"],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("# Subagents run through")
 
 
 BAD_ARGV = [

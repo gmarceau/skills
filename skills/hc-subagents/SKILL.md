@@ -17,6 +17,36 @@ skill explains the model: children are herdr-core terminals and send their
 report to you with `hc send`. Read it once; use `hcs` to make fewer mistakes.
 
 If `hcs` is not on PATH, run `ln -sf <this skill's base dir>/hcs ~/.local/bin/hcs`.
+This text is also what `hcs --skill` prints; `reference.md` and the
+`eca-herdr` skill (`../eca-herdr/SKILL.md`) sit beside `hcs`'s real file.
+For `hc` itself, run `hc --skill`.
+
+## Rules agents got wrong
+
+- **Check your address first.** `$HC_TERMINAL_ID` is the address children
+  `hc send` their report to. It is set in a herdr tab; an ECA chat needs a
+  goatbetween tab first (the `eca-herdr` skill). Without it, `hcs launch`
+  warns, children report on screen only, and an ECA child can't report at all.
+- **`hcs launch` exits 1 when a tab did not start or did not get its task**
+  (a `launch failed` or `task NOT sent` line). Don't relaunch or resend
+  blindly: `hc read <bead>` first, since the task may have arrived anyway.
+  The same goes for any `hc send`: when you are unsure that it arrived, read
+  the screen instead of sending again.
+- **An ECA child is ready when its tab has its chat** (the `eca.chat` label
+  in `hc get <bead>`), not when its tab is idle: a send before that reaches
+  the chat without your address. `hcs launch --agent eca` waits for it; do
+  the same when you send by hand.
+- **Children report to you with `hc send`: don't poll or sleep.** Wait with
+  `hc wait --children any` (in an ECA chat, end your turn), not with `sleep`
+  loops or repeated `hc read` or `hc ls`.
+- **An ECA tab has no transcript.** `hc read` shows only its status line and
+  `hcs wait` errors on it. Look at the chat in Emacs, or ask the child to
+  `hc send` you what you need.
+- **`blocked` means the user is being asked** something in the child's tab
+  (a permission dialog). Leave it to them: don't answer it with `hc keys`,
+  interrupt it or kill it.
+- **Close only what you started.** `hc ls` lists the user's other terminals
+  too; run `hcs done` (or `hc kill`, `hc rm`) only on your own children.
 
 ## A VM is up: subagents MUST run in it
 
