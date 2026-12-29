@@ -46,8 +46,8 @@ def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
 
     Returns (FakeHC, templates, pushed, delivered, out): hc's recorded calls,
     the names passed to ensure_template, the (name, machine) pairs passed to
-    push_template, deliver's call args, and what launch printed. space is the
-    active Herdr space id; deliver_result defaults to None (delivery always
+    push_template, deliver's call args, the (cwd, on) pairs space() was asked
+    for, and what launch printed. space is the Herdr space id space() returns; deliver_result defaults to None (delivery always
     succeeded — irrelevant unless agent is opencode); on is launch's machine.
     """
     fake_hc = FakeHC(replies)
@@ -60,12 +60,15 @@ def run_launch(hcs, monkeypatch, capsys, *, agent, replies, beads=("bd-1",),
 
     monkeypatch.setattr(hcs, "ensure_template", lambda name: templates.append(name))
     monkeypatch.setattr(hcs, "push_template", lambda name, on_: pushed.append((name, on_)))
-    monkeypatch.setattr(hcs, "space", lambda: space)
+    spaces_asked = []
+    monkeypatch.setattr(hcs, "space",
+                        lambda cwd_, on_: spaces_asked.append((cwd_, on_)) or space)
     monkeypatch.setattr(hcs, "deliver", fake_deliver)
     hcs.launch(list(beads), cwd, agent, on)
     captured = capsys.readouterr()
     return SimpleNamespace(hc=fake_hc, templates=templates, pushed=pushed,
-                           delivered=delivered, out=captured.out, err=captured.err)
+                           delivered=delivered, spaces_asked=spaces_asked,
+                           out=captured.out, err=captured.err)
 
 
 def run_deliver(hcs, monkeypatch, *, replies, screen, bead="bd-1", agent="opencode"):
@@ -322,10 +325,11 @@ def test_launch_on_machine_addresses_follow_ups_by_machine(hcs, monkeypatch, cap
                        "(exited)); check `hc read vm/bd-1` before resending\n")
 
 
-def test_space_crashes_without_herdr_view(hcs):
-    """No Herdr view file (HOME is an empty tmp dir): space() crashes."""
-    with pytest.raises(FileNotFoundError):
-        hcs.space()
+def test_launch_asks_space_once_for_its_cwd_and_machine(hcs, monkeypatch, capsys):
+    """Every bead of one launch goes to the space of --cwd on --on, asked once."""
+    run = run_launch(hcs, monkeypatch, capsys, agent="claude", beads=("bd-1", "bd-2"), on="vm",
+                     replies=[{"address": "vm/t3", "first_message": {"sent": True}}] * 2)
+    assert run.spaces_asked == [("/tmp/proj", "vm")]
 
 
 # --------------------------------- deliver -----------------------------------
@@ -604,7 +608,7 @@ def test_resume_eca_needs_the_chat_and_reopens_its_goatbetween(hcs, monkeypatch)
     fake_hc = FakeHC([{"error": {"kind": "not_found", "message": "x"}}, {"address": "t6"},
                       CHAT_READY])
     monkeypatch.setattr(hcs, "hc", fake_hc)
-    monkeypatch.setattr(hcs, "space", lambda: "s1")
+    monkeypatch.setattr(hcs, "space", lambda cwd, on: "s1")
     out = hcs.resume("bd-1", "/tmp/proj", "eca", None, "My chat")
     assert out.startswith("bd-1: resumed t6")
     assert fake_hc.calls[1][-2:] == (hcs.os.path.join(hcs.ECA_DIR, "goatbetween"), "My chat")
@@ -615,7 +619,7 @@ def test_resume_eca_fails_when_the_tab_refuses_the_chat(hcs, monkeypatch):
     monkeypatch.setattr(hcs, "hc", FakeHC([
         {"error": {"kind": "not_found", "message": "x"}}, {"address": "t6"},
         {"state": "finished", "exit_code": 1}]))
-    monkeypatch.setattr(hcs, "space", lambda: "s1")
+    monkeypatch.setattr(hcs, "space", lambda cwd, on: "s1")
     out = hcs.resume("bd-1", "/tmp/proj", "eca", None, "no-such-id")
     assert out.startswith("bd-1: resume failed: its tab ended, exit 1")
 
@@ -628,7 +632,7 @@ def test_resume_eca_fails_when_the_tab_refuses_the_chat(hcs, monkeypatch):
 def test_launch_exits_1_when_a_bead_did_not_get_its_task(hcs, monkeypatch, capsys, outcomes, code):
     """The other beads are still launched, and every outcome is printed."""
     monkeypatch.setattr(hcs, "ensure_template", lambda _name: None)
-    monkeypatch.setattr(hcs, "space", lambda: "s1")
+    monkeypatch.setattr(hcs, "space", lambda cwd, on: "s1")
     replies = list(outcomes)
     monkeypatch.setattr(hcs, "start_bead", lambda *_args: replies.pop(0))
     assert hcs.main(["hcs", "launch", "b1", "b2"]) == code

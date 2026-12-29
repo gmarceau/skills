@@ -28,6 +28,7 @@ ones (the user is reading); --force drops the grace and the focus skip, never
 the hold.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -88,10 +89,53 @@ def hc_read(terminal, lines):
                           stdout=subprocess.PIPE, text=True, check=True).stdout
 
 
-def space():
-    """The active Herdr space id, for labelling the tabs."""
-    with open(os.path.expanduser("~/.config/herdr-app/view.json")) as f:
-        return json.load(f)["active"]
+def herdr_layout(on):
+    """The machine's Herdr layout: its core's 'herdr-app' document, read (never
+    written) with doc.get over `hc connect`. Crashes when it can't be read."""
+    params = {"name": "herdr-app", **({"on": on} if on else {})}
+    request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": params})
+    out = subprocess.run(["hc", "connect"], input=request + "\n", capture_output=True,
+                         text=True, check=True, timeout=30)
+    reply = json.loads(out.stdout.splitlines()[0])
+    if "error" in reply or not isinstance(reply["result"]["value"], dict):
+        raise RuntimeError(f"cannot read the Herdr layout{' on ' + on if on else ''}: {reply}")
+    return reply["result"]["value"]
+
+
+def project(path, on):
+    """The git root of path on the machine, else path itself."""
+    out = subprocess.run(["hc", "exec", *(["--on", on] if on else []),
+                          "git", "-C", path, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True)
+    if out.returncode == 0:
+        return out.stdout.strip()
+    if "not a git repository" in out.stderr:
+        return os.path.normpath(path)
+    raise RuntimeError(f"cannot find the project of {path}: {out.stderr.strip()}")
+
+
+def first_terminal(node):
+    """The first terminal id in a layout tree (a tab's root), depth first."""
+    if "terminal" in node.get("content", {}):
+        return node["content"]["terminal"]
+    return next(filter(None, map(first_terminal, node.get("children", []))), None)
+
+
+def space(cwd, on):
+    """The Herdr space id for children working in cwd: the first space (in
+    Herdr's order) whose first terminal is now in the same project (git root of
+    cwd, else cwd), else a fixed id made from the project, which Herdr turns
+    into a new space, the same one for the next child."""
+    wanted = project(cwd, on)
+    for spc in herdr_layout(on)["spaces"]:
+        terminal = next(filter(None, (first_terminal(tab["root"]) for tab in spc["tabs"])), None)
+        got = terminal and hc("get", f"{on}/{terminal}" if on else terminal)
+        if not got or "error" in got:
+            continue
+        where = (got.get("foreground") or {}).get("cwd") or got["cwd"]  # live, else start
+        if project(where, on) == wanted:
+            return spc["id"]
+    return "hcs-" + hashlib.sha1(wanted.encode()).hexdigest()[:16]
 
 
 def apply_config():
@@ -290,7 +334,7 @@ def launch(beads, cwd, agent, on=None):
         push_template(template, on)
     else:
         ensure_template(template)
-    space_id = space()
+    space_id = space(cwd, on)
     all_sent = True
     for bead in beads:
         outcome = start_bead(bead, template, agent, cwd, space_id, on)
@@ -657,7 +701,7 @@ def resume(bead, cwd, agent, on, session):
                 return f"{bead}: resume failed: {why_not} (pass --session)"
         command = [*template_command(TEMPLATES[agent]), RESUME_FLAG[agent], session]
     run = hc("run", "--bg", *(["--on", on] if on else []), "--name", bead, "--cwd", cwd,
-             "--label", f"herdr.space={space()}", "--label", f"herdr.tab=tab-{bead}", *command)
+             "--label", f"herdr.space={space(cwd, on)}", "--label", f"herdr.tab=tab-{bead}", *command)
     if "error" in run:
         return f"{bead}: resume failed: {err_text(run)}"
     if agent == "eca" and (why_not := wait_for_chat(terminal)):

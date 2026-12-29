@@ -42,10 +42,17 @@ something `hcs` doesn't cover.
 
 - **Interactive, never `claude -p`.** Print mode shows nothing until it exits,
   so the tab stays blank and the user can't steer the agent.
-- **A visible tab.** `hcs launch` labels each terminal `herdr.space=<active
-  space from ~/.config/herdr-app/view.json>` and `herdr.tab=tab-<bead>`. An
-  unknown tab id becomes a new tab. Launched from an editor without these
-  labels, the agent would be invisible.
+- **A visible tab, in the project's space.** `hcs launch` (and `resume`)
+  labels each terminal `herdr.space=<space>` and `herdr.tab=tab-<bead>`,
+  whichever space the user is looking at. `<space>` is the first space, in
+  Herdr's order, whose first terminal is now (`hc get`: `foreground.cwd`,
+  else `cwd`) in the same project as `--cwd`; a project is a git root, else
+  the folder itself. hcs reads the spaces from the machine's `herdr-app`
+  document (`doc.get` over `hc connect`, read only) and stops with an error
+  when it can't. No such space: `hcs-<hash of the project>`, an id Herdr
+  doesn't know, so it makes a new space under that id and the next child of
+  the project finds it. Unknown tab ids become new tabs. Launched from an
+  editor without these labels, the agent would be invisible.
 - **The task lives in the bead.** The bead is the only record. The user and
   later agents read it with `bd show`, and it can't drift from what the child
   was told.
@@ -114,8 +121,10 @@ herdr-smolvm VM. Checked against hc 0.1.22 and a live VM:
   directory) works.
 - **The child's agent must be logged in inside the VM.** A tab that shows
   `Not logged in · Please run /login` is waiting for the user.
-- The `herdr.space` label comes from the host's Herdr view and is passed
-  as before; the machine adds its own `where` label.
+- The machine has its own spaces: `<space>` comes from that machine's
+  `herdr-app` document and its terminals, and the git root of `--cwd` is
+  found there (`hc exec --on`); unverified with a VM up. The machine adds
+  its own `where` label.
 
 ## Raw hc, when `hcs` doesn't fit
 
@@ -197,8 +206,7 @@ REPORT line.
    # opencode instead: opencode --auto --session <ses_…>
    ```
 
-   `<space>` comes from `~/.config/herdr-app/view.json`, as in "Why it is done
-   this way". Add `--model opus` if the child came from `subagent-opus`.
+   `<space>` is the project's space, as in "Why it is done this way". Add `--model opus` if the child came from `subagent-opus`.
    `claude --continue` / `opencode --continue` (`-c`) pick the directory's
    most recent session instead of an id; use them only when no other session
    ran there since. Don't fork (`--fork-session`, `--fork`): that starts a new
