@@ -122,13 +122,17 @@ A bead may name its model in a `Model:` line; follow it.
    blocks it (a trust dialog may need `hc keys "$B" down enter`), and send
    the task only once you have read the screen (it may have arrived anyway).
 
-   **subagent-eca** has no body: launch it without a task, then send it the
-   protocol and the bead in one message, so the chat sees who asked:
+   **subagent-eca** has no body: launch it without a task, wait until its tab
+   has its chat (label `eca.chat`), then send it the protocol and the bead in
+   one message. A send before that arrives without your address, so the child
+   can't report to you. If the wait fails, `hc read "$B"`; don't send.
 
    ```sh
    hc run --bg --name "$B" --cwd <repo> \
      --label herdr.space="$(jq -r .active ~/.config/herdr-app/view.json)" \
      --label herdr.tab="tab-$B" subagent-eca
+   timeout 40 sh -c 'until hc get --json "$0" | jq -e ".reported and .labels[\"eca.chat\"]" >/dev/null
+     do sleep 1; done' "$B" &&
    hc send "$B" "$(cat ~/skills/skills/eca-herdr/subagent-eca-protocol.md)
 
    $B: <title>"

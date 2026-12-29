@@ -119,7 +119,7 @@ def test_main_launch_routes_deduped_beads(hcs, monkeypatch):
     """main dedupes beads (first occurrence kept) before calling launch."""
     got = []
     monkeypatch.setattr(hcs, "launch",
-                        lambda beads, cwd, agent, on: got.append((list(beads), cwd, agent, on)))
+                        lambda beads, cwd, agent, on: got.append((list(beads), cwd, agent, on)) or True)
     assert hcs.main(["hcs", "launch", "--cwd", "/tmp/x", "b2", "b1", "b2"]) == 0
     assert got == [(["b2", "b1"], "/tmp/x", "claude", None)]
 
@@ -128,7 +128,7 @@ def test_main_launch_passes_machine(hcs, monkeypatch):
     """--on reaches launch as its machine."""
     got = []
     monkeypatch.setattr(hcs, "launch",
-                        lambda beads, cwd, agent, on: got.append((list(beads), on)))
+                        lambda beads, cwd, agent, on: got.append((list(beads), on)) or True)
     assert hcs.main(["hcs", "launch", "--on", "vm", "b1"]) == 0
     assert got == [(["b1"], "vm")]
 
@@ -489,6 +489,9 @@ def test_launch_without_address_warns(hcs, monkeypatch, capsys):
     assert "no HC_TERMINAL_ID" in run.err
 
 
+CHAT_READY = {"state": "live", "reported": True, "labels": {"eca.chat": "c1"}}
+
+
 def run_eca_launch(hcs, monkeypatch, capsys, replies, on=None):
     monkeypatch.setattr(hcs.time, "sleep", lambda s: None)
     return run_launch(hcs, monkeypatch, capsys, agent="eca", replies=replies, on=on)
@@ -500,11 +503,12 @@ def test_launch_eca_starts_bare_then_sends_protocol_and_bead(hcs, monkeypatch, c
     monkeypatch.setenv("HC_TERMINAL_ID", "t9")
     not_settled = {"error": {"kind": "busy", "message": "its output has not settled"}}
     run = run_eca_launch(hcs, monkeypatch, capsys,
-                         [{"address": "t5"}, not_settled, not_settled, {}])
+                         [{"address": "t5"}, CHAT_READY, not_settled, not_settled, {}])
     assert run.hc.calls[0] == ("run", "--bg", "--name", "bd-1", "--cwd", "/tmp/proj",
                                "--label", "herdr.space=s1", "--label", "herdr.tab=tab-bd-1",
                                "subagent-eca")
-    sends = run.hc.calls[1:]
+    assert run.hc.calls[1] == ("get", "bd-1")
+    sends = run.hc.calls[2:]
     assert len(sends) == 3 and all(call[:2] == ("send", "bd-1") for call in sends)
     with open(hcs.PROTOCOL["eca"]) as f:
         assert sends[0][2] == f.read().strip() + "\n\nbd-1"
@@ -514,9 +518,35 @@ def test_launch_eca_starts_bare_then_sends_protocol_and_bead(hcs, monkeypatch, c
 
 def test_launch_eca_other_send_error_is_not_retried(hcs, monkeypatch, capsys):
     run = run_eca_launch(hcs, monkeypatch, capsys,
-                         [{"address": "t5"}, {"error": {"kind": "x", "message": "gone"}}])
-    assert len(run.hc.calls) == 2
+                         [{"address": "t5"}, CHAT_READY,
+                          {"error": {"kind": "x", "message": "gone"}}])
+    assert len(run.hc.calls) == 3
     assert "task NOT sent (gone)" in run.out
+
+
+def test_launch_eca_sends_only_once_the_tab_reported_and_has_its_chat(hcs, monkeypatch, capsys):
+    """Sent earlier, the task would not name its sender (dotfiles-h1r)."""
+    monkeypatch.setattr(hcs.time, "sleep", lambda _s: None)
+    run = run_eca_launch(hcs, monkeypatch, capsys,
+                         [{"address": "t5"},
+                          {"state": "live", "reported": False, "labels": {}},
+                          {"state": "live", "reported": True, "labels": {}},
+                          {"state": "live", "reported": False, "labels": {"eca.chat": "c1"}},
+                          CHAT_READY, {}])
+    assert [call[0] for call in run.hc.calls] == ["run", "get", "get", "get", "get", "send"]
+    assert "task sent" in run.out
+
+
+@pytest.mark.parametrize("tab, reason", [
+    ({"state": "live", "reported": True, "labels": {}}, "no ECA chat after"),
+    ({"state": "finished", "exit_code": 1}, "its tab ended, exit 1"),
+    ({"error": {"kind": "not_found", "message": "no such terminal"}}, "no such terminal"),
+])
+def test_launch_eca_never_sends_to_a_tab_without_its_chat(hcs, monkeypatch, capsys, tab, reason):
+    monkeypatch.setattr(hcs, "CHAT_WAIT", -1)
+    run = run_eca_launch(hcs, monkeypatch, capsys, [{"address": "t5"}, tab])
+    assert [call[0] for call in run.hc.calls] == ["run", "get"]
+    assert "task NOT sent" in run.out and reason in run.out
 
 
 def test_launch_eca_refuses_a_machine(hcs, monkeypatch, capsys):
@@ -541,9 +571,39 @@ def test_resume_eca_needs_the_chat_and_reopens_its_goatbetween(hcs, monkeypatch)
     fake_hc = FakeHC([{"error": {"kind": "not_found", "message": "x"}}])
     monkeypatch.setattr(hcs, "hc", fake_hc)
     assert "pass --session" in hcs.resume("bd-1", "/tmp/proj", "eca", None, None)
-    fake_hc = FakeHC([{"error": {"kind": "not_found", "message": "x"}}, {"address": "t6"}])
+    fake_hc = FakeHC([{"error": {"kind": "not_found", "message": "x"}}, {"address": "t6"},
+                      CHAT_READY])
     monkeypatch.setattr(hcs, "hc", fake_hc)
     monkeypatch.setattr(hcs, "space", lambda: "s1")
     out = hcs.resume("bd-1", "/tmp/proj", "eca", None, "My chat")
     assert out.startswith("bd-1: resumed t6")
     assert fake_hc.calls[1][-2:] == (hcs.os.path.join(hcs.ECA_DIR, "goatbetween"), "My chat")
+
+
+def test_resume_eca_fails_when_the_tab_refuses_the_chat(hcs, monkeypatch):
+    """A tab that found no such chat exits 1: that is not a resume."""
+    monkeypatch.setattr(hcs, "hc", FakeHC([
+        {"error": {"kind": "not_found", "message": "x"}}, {"address": "t6"},
+        {"state": "finished", "exit_code": 1}]))
+    monkeypatch.setattr(hcs, "space", lambda: "s1")
+    out = hcs.resume("bd-1", "/tmp/proj", "eca", None, "no-such-id")
+    assert out.startswith("bd-1: resume failed: its tab ended, exit 1")
+
+
+@pytest.mark.parametrize("outcomes, code", [
+    (["b1: started t1", "b2: started t2 (eca), task sent"], 0),
+    (["b1: launch failed: no", "b2: started t2"], 1),
+    (["b1: started t1", "b2: started t2 but task NOT sent (gone); check"], 1),
+])
+def test_launch_exits_1_when_a_bead_did_not_get_its_task(hcs, monkeypatch, capsys, outcomes, code):
+    """The other beads are still launched, and every outcome is printed."""
+    monkeypatch.setattr(hcs, "ensure_template", lambda _name: None)
+    monkeypatch.setattr(hcs, "space", lambda: "s1")
+    replies = list(outcomes)
+    monkeypatch.setattr(hcs, "start_bead", lambda *_args: replies.pop(0))
+    assert hcs.main(["hcs", "launch", "b1", "b2"]) == code
+    assert capsys.readouterr().out.splitlines() == outcomes
+
+
+def test_launch_eca_on_a_machine_exits_1(hcs):
+    assert hcs.main(["hcs", "launch", "--on", "vm", "--agent", "eca", "b1"]) == 1

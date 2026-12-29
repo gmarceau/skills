@@ -3,7 +3,8 @@
 
   hcs launch [--on MACHINE] [--cwd DIR] [--agent claude|opencode|eca|...] BEAD...
                      start one tab each; the task asks each child to also
-                     hc send its REPORT line to $HC_TERMINAL_ID (you)
+                     hc send its REPORT line to $HC_TERMINAL_ID (you);
+                     exits 1 when a tab did not start or did not get its task
   hcs wait [--on MACHINE] BEAD...   block on each bead in turn until it posts a
                      new 'REPORT: done — ...' on screen or its tab closes
                      (with $HC_TERMINAL_ID set, prefer `hc wait --children any`:
@@ -50,6 +51,7 @@ ECA_DIR = os.path.join(os.path.dirname(HERE), "eca-herdr")
 PROTOCOL = {"eca": os.path.join(ECA_DIR, "subagent-eca-protocol.md")}
 SEND_RETRIES = 15  # one a second: hc refuses to type into a tab whose output
                    # has not settled yet (about 2 s after its start)
+CHAT_WAIT = 40  # seconds a goatbetween tab gets to find or create its chat
 # agent -> ready-prompt text; agents hc can't deliver a first message to:
 # hc run doesn't send their task, so hcs sends it itself once the text shows,
 # and hcs wait polls their screen faster (hc never reports their turn ends)
@@ -146,6 +148,24 @@ def send_settled(terminal, text):
         time.sleep(1)
 
 
+def wait_for_chat(terminal):
+    """Wait until a goatbetween tab stands for its chat: it reported its status
+    (before that, hc names no sender in what it types there) and labelled
+    itself with the chat's id. Returns why it does not, or None once it does."""
+    deadline = time.monotonic() + CHAT_WAIT
+    while True:
+        tab = hc("get", terminal)
+        if "error" in tab:
+            return err_text(tab)
+        if tab.get("state") != "live":
+            return f"its tab ended, exit {tab.get('exit_code')}: see `hc read {terminal}`"
+        if tab.get("reported") and "eca.chat" in (tab.get("labels") or {}):
+            return None
+        if time.monotonic() > deadline:
+            return f"its tab has no ECA chat after {CHAT_WAIT} s"
+        time.sleep(0.5)
+
+
 def template_body(name):
     """The protocol text: everything after the frontmatter's closing '---'."""
     with open(template_src(name)) as f:
@@ -223,8 +243,10 @@ def start_bead(bead, template, agent, cwd, space_id, on):
         if "error" in run:
             return f"{bead}: launch failed: {err_text(run)}"
         started = f"{bead}: started {run.get('address')}"
-        with open(PROTOCOL[agent]) as f:
-            unsent_reason = send_settled(terminal, f"{f.read().strip()}\n\n{task}")
+        unsent_reason = wait_for_chat(terminal)
+        if not unsent_reason:
+            with open(PROTOCOL[agent]) as f:
+                unsent_reason = send_settled(terminal, f"{f.read().strip()}\n\n{task}")
         if not unsent_reason:
             return f"{started} ({agent}), task sent"
         return (f"{started} but task NOT sent ({unsent_reason}); "
@@ -255,11 +277,12 @@ def launch(beads, cwd, agent, on=None):
     """One tab per bead via hc run, one printed line each (started, launch
     failed, or started with the task unsent). With `on`, the children run on
     that hc machine: --cwd must be a path there (herdr-smolvm mounts a folder at
-    the same path), and the printed hints name the terminal MACHINE/bead."""
+    the same path), and the printed hints name the terminal MACHINE/bead.
+    Returns whether every bead started and got its task."""
     template = TEMPLATES[agent]
     if on and agent == "eca":  # a goatbetween needs the host's Emacs
         print("no ECA children on a machine: use a claude or opencode agent")
-        return
+        return False
     if not os.environ.get("HC_TERMINAL_ID"):
         print("no HC_TERMINAL_ID: children report on screen only (hcs wait); "
               "an ECA child can't report at all", file=sys.stderr)
@@ -268,8 +291,13 @@ def launch(beads, cwd, agent, on=None):
     else:
         ensure_template(template)
     space_id = space()
+    all_sent = True
     for bead in beads:
-        print(start_bead(bead, template, agent, cwd, space_id, on))
+        outcome = start_bead(bead, template, agent, cwd, space_id, on)
+        print(outcome)
+        if "launch failed" in outcome or "task NOT sent" in outcome:
+            all_sent = False
+    return all_sent
 
 
 # Only 'REPORT: done — <summary>' at line start, behind indent or bullet chars
@@ -632,6 +660,8 @@ def resume(bead, cwd, agent, on, session):
              "--label", f"herdr.space={space()}", "--label", f"herdr.tab=tab-{bead}", *command)
     if "error" in run:
         return f"{bead}: resume failed: {err_text(run)}"
+    if agent == "eca" and (why_not := wait_for_chat(terminal)):
+        return f"{bead}: resume failed: {why_not}"
     reply_to = os.environ.get("HC_TERMINAL_ID") or "<your address>"
     return (f"{bead}: resumed {run.get('address')} ({agent} session {session}); "
             f"no protocol is resent: `hc send {terminal} '<follow-up>. When done, "
@@ -687,7 +717,7 @@ def main(argv):
     args = parse_args(argv[1:])
     beads = list(dict.fromkeys(getattr(args, "beads", [])))
     if args.cmd == "launch":
-        launch(beads, args.cwd, args.agent, args.on)
+        return 0 if launch(beads, args.cwd, args.agent, args.on) else 1
     elif args.cmd == "resume":
         outcome = resume(args.bead, args.cwd, args.agent, args.on, args.session)
         print(outcome)
