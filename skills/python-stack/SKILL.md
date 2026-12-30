@@ -6,10 +6,12 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
 # Usual Python stack
 
 - **uv** project, `src/` layout, `uv_build` backend, Python ≥ 3.12, `uv.lock` committed.
-- **pytest** in `tests/`; `addopts = "-p no:cacheprovider"`. `tmp` fixture returns `local.path(str(tmp_path))`.
+- **pytest** in `tests/`; `addopts = "-p no:cacheprovider"`.
   run them with rstest, in parallel where possible
 - **mypy --strict** on `src` and `tests`; ship `py.typed`.
 - **plumbum**: paths are `local.path` / `LocalPath`; run commands with `local["cmd"]`; CLIs with `plumbum.cli`.
+  In tests, wrap pytest's `tmp_path` so they use plumbum paths too: define a `tmp` fixture
+  in `tests/conftest.py` that returns `local.path(str(tmp_path))`.
 - **pydash** imported as `py_` (`merge`, `group_by`, `flatten`, ...).
 - **functional style** (gentle suggestion): when appropriate, data can be frozen
       dataclasses or frozen pydantic models, collections can be `tuple` /
