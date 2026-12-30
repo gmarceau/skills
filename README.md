@@ -14,7 +14,7 @@ directory holding a `SKILL.md` (up to 3 levels below the root) as a skill; the
 ## Install one skill
 
 ```sh
-npx -y agent-skills-cli add https://github.com/gmarceau/skills -s dotfiles-common -a amp -y
+npx -y agent-skills-cli add https://github.com/gmarceau/skills -s common-conventions -a amp -y
 ```
 
 ## Install through agent-profile
@@ -23,5 +23,5 @@ Add one line to a profile in
 [`gmarceau/dotfiles` `agent-profile/profiles/`](https://github.com/gmarceau/dotfiles/tree/main/agent-profile/profiles):
 
 ```text
-gmarceau/skills@dotfiles-common
+gmarceau/skills@common-conventions
 ```
