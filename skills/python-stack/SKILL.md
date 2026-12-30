@@ -7,6 +7,7 @@ description: The user's usual Python project stack and conventions (uv, pytest, 
 
 - **uv** project, `src/` layout, `uv_build` backend, Python ≥ 3.12, `uv.lock` committed.
 - **pytest** in `tests/`; `addopts = "-p no:cacheprovider"`. `tmp` fixture returns `local.path(str(tmp_path))`.
+  run them with rstest, in parallel where possible
 - **mypy --strict** on `src` and `tests`; ship `py.typed`.
 - **plumbum**: paths are `local.path` / `LocalPath`; run commands with `local["cmd"]`; CLIs with `plumbum.cli`.
 - **pydash** imported as `py_` (`merge`, `group_by`, `flatten`, ...).
